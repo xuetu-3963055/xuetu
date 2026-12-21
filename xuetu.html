@@ -240,10 +240,11 @@ summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--blue)}
     </div>
     <div class="row" style="margin-top:8px">
       <button class="btn sm ghost" onclick="showUpd()">🔄 更新设置</button>
-   <button class="btn sm gray" onclick="checkUpdate()">检查更新</button>
-   <button class="btn sm gray" onclick="clearLocalBak()">
+      <button class="btn sm gray" onclick="checkUpdate()">检查更新</button>
+      <button class="btn sm gray" onclick="clearLocalBak()">删除本地缓存备份</button>
       <button class="btn sm red" onclick="clearAll()">清空全部数据</button>
     </div>
+    <div class="mini" style="margin-top:4px">当前版本：v<span id="curVer">7</span>　·　更新地址已内置为你的GitHub直链，点“检查更新”即可</div>
     <div class="mini" style="margin-top:4px">"删除本地缓存备份"只清程序自动存的滚动缓存（不影响你导出的文件）；"清空全部数据"会连错题/题库一起清空，谨慎。</div>
   </div>
 </div>
@@ -968,8 +969,9 @@ function compressImg(file,maxSide,q){
 }
 /* ===== 更新接口：日后改版直接拉新版本，不用重装文件 ===== */
 const APP_VER=7;
+const DEFAULT_UPD_URL='https://cdn.jsdelivr.net/gh/xuetu-3963055/xuetu/xuetu.html';
 async function checkUpdate(silent){
-  const u=(S.upd&&S.upd.url||'').trim();
+  const u=(S.upd&&S.upd.url||DEFAULT_UPD_URL).trim();
   if(!u){if(!silent)toast('还没配置更新地址');return;}
   try{
     const sep=u.includes('?')?'&':'?';
@@ -1198,8 +1200,8 @@ function showUpd(){
   const u=(S.upd&&S.upd.url)||'';
   const m=document.getElementById('modal');
   m.innerHTML='<div class="sheet"><h3>🔄 更新接口</h3>'+
-  '<div class="mini">以后新版文件上传到一个直链地址（GitHub raw、Gitee、对象存储等），填在这里。点检查更新会比对版本号，有新版可一键拉取，<b>你的数据不受影响</b>。留空=不使用此功能。</div>'+
-  '<label>更新地址（学途.html直链）</label><input id="updUrl" value="'+esc(u)+'" placeholder="https://...">'+
+  '<div class="mini">已内置你的GitHub直链，<b>一般不用改</b>，直接点“检查更新”即可。点检查更新会比对版本号，有新版可一键拉取，<b>你的数据不受影响</b>。留空=用内置默认地址。</div>'+
+  '<label>更新地址（留空用内置默认）</label><input id="updUrl" value="'+esc(u)+'" placeholder="'+DEFAULT_UPD_URL+'">'+
   '<div class="mini">当前版本：v'+APP_VER+'</div>'+
   '<button class="btn block" onclick="saveUpd()">保存并检查</button>'+
   '<button class="btn block ghost" style="margin-top:6px" onclick="closeModal()">关闭</button></div>';
