@@ -358,7 +358,7 @@ const MASTER_LV=[
  {c:'#3fbf9f',t:'掌握牢固'}
 ];
 const KP_PAGE=12;
-let starState={subj:'全部',page:0,mode:'tree'};
+let starState={subj:'全部',page:0,mode:'tree',open:{}};
 
 function starInit(){
   if(!S.star)S.star={};
@@ -415,6 +415,7 @@ function starHookFromWrong(w){
 
 function renderStar(){
   starInit();
+  try{starSyncTree();}catch(e){}
   const subs=['全部','数学','物理','化学','生物','英语','语文'];
   const all=Object.values(S.star);
   const list=all.filter(k=>starState.subj==='全部'||k.subj===starState.subj);
@@ -474,61 +475,201 @@ function renderStar(){
   </div>`;
   return mountStar(h);
 }
-/* 知识树视图：按科目分区列出内置知识点，写了总结的打勾 */
+/* ===== 放射状知识星图（参照小岛星图：中心核 → 科目 → 知识点，连线成网） ===== */
 function renderStarTree(){
   starInit();
-  const subs=(starState.subj==='全部')?Object.keys(S.kpTree):[starState.subj];
-  let h='';
-  subs.forEach(s=>{
+  try{starSyncTree();}catch(e){}
+  if(!starState.open)starState.open={};
+  const CX=180,CY=200;
+  const subs=['数学','物理','化学','生物','英语','语文'];
+  const doneOf=s=>(S.kpTree[s]||[]).filter(n=>starLevel(S.star[n])>0).length;
+  const totalAll=Object.values(S.star).filter(k=>k&&k.subj&&k.subj!=='未分类').length;
+  const doneAll=Object.values(S.star).filter(k=>starLevel(k)>0).length;
+
+  /* ---- 聚焦某科目 ---- */
+  if(starState.focus){
+    const s=starState.focus;
+    const col=SUBJ_COLOR[s]||'#4a90d9';
+    /* ===== 第三层：章节下的具体知识点 ===== */
+    if(starState.chapter){
+      const ch=starState.chapter;
+      const pts=getChapterPoints(ch);
+      const n=pts.length;
+      const NW=168,NH=88,CW=1000,CY=200,CH=Math.max(360,n*118);
+      let rings;
+      if(n<=9)rings=[n];else if(n<=18)rings=[Math.ceil(n/2),n-Math.ceil(n/2)];else rings=[10,10,Math.max(0,n-20)];
+      let svg='';
+      pts.forEach((pt,i)=>{
+        let ri=0,idx=i;
+        for(let r=0;r<rings.length;r++){if(idx<rings[r]){ri=r;break;}idx-=rings[r];}
+        const rr=(RINGS[ri+1]||146);
+        const cnt2=rings[ri]||1;
+        const ang=(-90+idx*360/cnt2+ri*16)*Math.PI/180;
+        const x=CW/2+rr*Math.cos(ang), y=CY+rr*Math.sin(ang);
+        const lv=starLevel(S.star[pt.name]);
+        const c=lv?MASTER_LV[lv].c:'#cfd6df';
+        svg+=`<line x1="${CW/2}" y1="${CY}" x2="${x}" y2="${y}" stroke="${col}" stroke-width="1" opacity="0.28"/>`;
+        const safe=esc(pt.name).replace(/'/g,"");
+        svg+=`<g onclick="starDetail('${safe}')" style="cursor:pointer">`;
+        svg+=`<rect x="${x-NW/2}" y="${y-NH/2}" width="${NW}" height="${NH}" rx="12" fill="#ffffff" stroke="${c}" stroke-width="1.6"/>`;
+        svg+=`<circle cx="${x-NW/2+14}" cy="${y-NH/2+14}" r="6" fill="${c}" stroke="${col}" stroke-width="1"/>`;
+        svg+=`<text x="${x-NW/2+26}" y="${y-NH/2+15}" text-anchor="middle" font-size="9" fill="#fff" style="pointer-events:none">${lv?'✓':''}</text>`;
+        const nm=pt.name.length>11?pt.name.slice(0,11):pt.name;
+        svg+=`<text x="${x}" y="${y-NH/2+30}" text-anchor="middle" font-size="12" font-weight="700" fill="${col}" style="pointer-events:none">${esc(nm)}</text>`;
+        const sum=(pt.s||'（还没写总结，点这里写）');
+        const per=13,maxLn=3;let t=sum,ln=0,yy=y-NH/2+46;
+        while(t.length&&ln<maxLn){
+          let seg=t.slice(0,per);
+          if(t.length>per&&ln===maxLn-1)seg=t.slice(0,per-1)+'…';
+          svg+=`<text x="${x}" y="${yy}" text-anchor="middle" font-size="9.5" fill="#555" style="pointer-events:none">${esc(seg)}</text>`;
+          t=t.slice(per);yy+=12;ln++;
+        }
+        if(pt.f||pt.p||pt.e)svg+=`<text x="${x}" y="${y+NH/2-7}" text-anchor="middle" font-size="8.5" fill="#aaa" style="pointer-events:none">要点·公式·易错 →点开</text>`;
+        svg+=`</g>`;
+      });
+      svg+=`<circle cx="${CW/2}" cy="${CY}" r="34" fill="${col}" opacity="0.15"/>`;
+      svg+=`<circle cx="${CW/2}" cy="${CY}" r="34" fill="none" stroke="${col}" stroke-width="2"/>`;
+      svg+=`<text x="${CW/2}" y="${CY-2}" text-anchor="middle" font-size="12" font-weight="800" fill="${col}">${esc(ch.length>6?ch.slice(0,6):ch)}</text>`;
+      const dn2=pts.filter(p=>starLevel(S.star[p.name])>0).length;
+      svg+=`<text x="${CW/2}" y="${CY+13}" text-anchor="middle" font-size="9" fill="#888">${dn2}/${n} 已总结</text>`;
+      const safeCh=esc(ch).replace(/'/g,"");
+      return `<div class="card" style="padding:6px">
+      <div class="row" style="margin-bottom:2px"><button class="btn sm ghost" onclick="starChapterBack()">← ${s}</button><span style="flex:1"></span><span class="mini">${esc(ch)} · 知识点</span></div>
+      <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><svg viewBox="0 0 ${CW} ${CH}" width="${CW}" style="max-width:none;min-width:100%">${svg}</svg></div>
+      <div class="mini" style="text-align:center">每个圆点=一个具体知识点 · 点开看/写总结要点公式易错</div>
+      <div style="margin:8px 0">
+        <div class="mini" style="margin-bottom:4px"><b>本章知识点（点名字看教材总结）：</b></div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+        ${pts.map(p=>{const lv2=starLevel(S.star[p.name]);const c2=lv2?MASTER_LV[lv2].c:'#cfd6df';
+          return `<button class="btn sm ghost" style="padding:5px 10px;border-color:${c2};color:${c2}" onclick="starDetail('${esc(p.name).replace(/'/g,'')}')">${lv2?'✓':'○'} ${esc(p.name)}</button>`;}).join('')}
+        </div>
+      </div>
+      <div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" onclick="starAddForm('${s}','${safeCh}')">＋ 在本章节加知识点</button></div>
+      </div>`;
+    }
+    /* ===== 第二层：科目下的章节（点章节进具体知识点） ===== */
     const arr=S.kpTree[s]||[];
-    if(!arr.length)return;
-    const done=arr.filter(n=>starLevel(S.star[n])>0).length;
-    const op=(starState.open[s]!==undefined)?!!starState.open[s]:(starState.subj==='全部'||starState.subj===s);
-    h+=`<div class="card" style="padding:9px 11px">
-      <div class="row" style="cursor:pointer" onclick="starToggleBranch('${s}')">
-        <b style="color:${SUBJ_COLOR[s]||'var(--blue)'}">${op?'▾':'▸'} ${s}</b>
-        <span style="flex:1"></span><span class="mini">${done}/${arr.length} 已总结</span>
-      </div>
-      ${op?`<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
-      ${arr.map(n=>{
-        const lv=starLevel(S.star[n]);
-        return `<button class="btn sm ${lv?'':'ghost'}" style="padding:4px 10px;${lv?'background:'+MASTER_LV[lv].c+';color:#111;border:0':''}" onclick="event.stopPropagation();starDetail('${esc(n).replace(/'/g,"")}')">${esc(n)}</button>`;
-      }).join('')}
-      </div>
-      <div class="row" style="margin-top:7px"><button class="btn sm ghost" style="padding:3px 9px" onclick="event.stopPropagation();starAddForm('${s}')">＋ 在本分支加知识点</button></div>`:''}
+    const n=arr.length;
+    const NW=150,NH=64,CW=1000,CY=200,CH=Math.max(400,n*96);
+    let rings;
+    if(n<=9)rings=[n];else if(n<=18)rings=[Math.ceil(n/2),n-Math.ceil(n/2)];else rings=[10,10,Math.max(0,n-20)];
+    let svg='';
+    arr.forEach((name,i)=>{
+      let ri=0,idx=i;
+      for(let r=0;r<rings.length;r++){if(idx<rings[r]){ri=r;break;}idx-=rings[r];}
+      const rr=(RINGS[ri+1]||150);
+      const cnt2=rings[ri]||1;
+      const ang=(-90+idx*360/cnt2+ri*16)*Math.PI/180;
+      const x=CW/2+rr*Math.cos(ang), y=CY+rr*Math.sin(ang);
+      const pts=getChapterPoints(name);
+      const dn=pts.filter(p=>starLevel(S.star[p.name])>0).length;
+      svg+=`<line x1="${CW/2}" y1="${CY}" x2="${x}" y2="${y}" stroke="${col}" stroke-width="1" opacity="0.28"/>`;
+      const safe=esc(name).replace(/'/g,"");
+      svg+=`<g onclick="starOpenChapter('${safe}')" style="cursor:pointer">`;
+      svg+=`<rect x="${x-NW/2}" y="${y-NH/2}" width="${NW}" height="${NH}" rx="12" fill="#ffffff" stroke="${col}" stroke-width="1.6"/>`;
+      svg+=`<text x="${x}" y="${y-4}" text-anchor="middle" font-size="12" font-weight="700" fill="${col}" style="pointer-events:none">${esc(name.length>9?name.slice(0,9):name)}</text>`;
+      svg+=`<text x="${x}" y="${y+14}" text-anchor="middle" font-size="9.5" fill="#888" style="pointer-events:none">${dn}/${pts.length} 知识点 ›</text>`;
+      svg+=`</g>`;
+    });
+    svg+=`<circle cx="${CW/2}" cy="${CY}" r="36" fill="${col}" opacity="0.15"/>`;
+    svg+=`<circle cx="${CW/2}" cy="${CY}" r="36" fill="none" stroke="${col}" stroke-width="2"/>`;
+    let chDone=0,chAll=0;
+    arr.forEach(name=>{const pts=getChapterPoints(name);chAll+=pts.length;chDone+=pts.filter(p=>starLevel(S.star[p.name])>0).length;});
+    svg+=`<text x="${CW/2}" y="${CY-2}" text-anchor="middle" font-size="14" font-weight="800" fill="${col}">${s}</text>`;
+    svg+=`<text x="${CW/2}" y="${CY+13}" text-anchor="middle" font-size="9" fill="#888">${chDone}/${chAll} 知识点</text>`;
+    return `<div class="card" style="padding:6px">
+      <div class="row" style="margin-bottom:2px"><button class="btn sm ghost" onclick="starFocusBack()">← 总览</button><span style="flex:1"></span><span class="mini">${s} · 章节</span></div>
+      <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><svg viewBox="0 0 ${CW} ${CH}" width="${CW}" style="max-width:none;min-width:100%">${svg}</svg></div>
+      <div class="mini" style="text-align:center">点章节进入它的具体知识点 · 数字=已总结/知识点数</div>
+      <div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" onclick="starAddForm('${s}','')">＋ 加章节</button></div>
     </div>`;
+  }
+
+  /* ---- 总览：中心核 + 6 科目放射 ---- */
+  const R=118;
+  let svg='';
+  subs.forEach((s,i)=>{
+    const ang=(-90+i*360/subs.length)*Math.PI/180;
+    const x=CX+R*Math.cos(ang), y=CY+R*Math.sin(ang);
+    const col=SUBJ_COLOR[s]||'#4a90d9';
+    const dn=doneOf(s), tt=(S.kpTree[s]||[]).length;
+    svg+=`<line x1="${CX}" y1="${CY}" x2="${x}" y2="${y}" stroke="${col}" stroke-width="1.5" opacity="0.4"/>`;
+    /* 整个科目节点用一个可点击的 g 包裹，填充圆承接点击，避免只有细边可点导致“点不动” */
+    svg+=`<g onclick="starFocus('${s}')" style="cursor:pointer">`;
+    svg+=`<circle cx="${x}" cy="${y}" r="32" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="2"/>`;
+    svg+=`<text x="${x}" y="${y-1}" text-anchor="middle" font-size="13" font-weight="800" fill="${col}" style="pointer-events:none">${s}</text>`;
+    svg+=`<text x="${x}" y="${y+12}" text-anchor="middle" font-size="9" fill="#888" style="pointer-events:none">${dn}/${tt}</text>`;
+    svg+=`</g>`;
   });
-  h+=`<div class="mini" style="text-align:center;opacity:.7">点科目分支展开 ▸ ，再点知识点看教材总结</div>`;
-  return h;
+  svg+=`<circle cx="${CX}" cy="${CY}" r="44" fill="url(#cg)" stroke="#e5698b" stroke-width="1.5"/>`;
+  svg+=`<text x="${CX}" y="${CY-6}" text-anchor="middle" font-size="13" font-weight="800" fill="#e5698b">知识</text>`;
+  svg+=`<text x="${CX}" y="${CY+9}" text-anchor="middle" font-size="13" font-weight="800" fill="#e5698b">星图</text>`;
+  svg+=`<text x="${CX}" y="${CY+24}" text-anchor="middle" font-size="9" fill="#888">${doneAll}/${totalAll}</text>`;
+  return `<div class="card" style="padding:6px;background:radial-gradient(circle at 50% 45%,#fdf2f5,#f4f7fd)">
+    <svg viewBox="0 0 360 400" width="100%" style="max-height:440px">
+      <defs><radialGradient id="cg"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#ffe9f0"/></radialGradient></defs>
+      ${svg}
+    </svg>
+    <div class="mini" style="text-align:center">点科目进入它的知识点星座 · 数字=已总结/总数</div>
+  </div>`;
 }
+const RINGS=[0,118,200,275];
+function starFocus(s){starState.focus=s;starState.chapter=null;renderStar();}
+function starFocusBack(){starState.focus=null;starState.chapter=null;renderStar();}
+function starOpenChapter(ch){starState.chapter=ch;renderStar();}
+function starChapterBack(){starState.chapter=null;renderStar();}
 function mountStar(h){
   const el=document.getElementById('pg-star');if(el)el.innerHTML=h;
   return h;
 }
 function starToggleBranch(s){starState.open[s]=!starState.open[s];renderStar();}
 function starPage(d){starState.page+=d;renderStar();}
-function starAddForm(defSubj){
+function starAddForm(defSubj,defCh){
   const m=document.getElementById('modal');
   const ds=defSubj||'数学';
+  const dc=defCh||'';
   m.innerHTML=`<div class="sheet" style="max-width:460px">
-    <div class="row"><b>加知识点</b><span style="flex:1"></span><button class="btn sm gray" onclick="closeModal()">✕</button></div>
-    <input id="stN" placeholder="知识点名称，如 导数的几何意义" style="width:100%;min-height:40px;margin:8px 0">
-    <select id="stS" style="width:100%;min-height:40px">
+    <div class="row"><b>${dc?'在「'+esc(dc)+'」加知识点':'加章节'}</b><span style="flex:1"></span><button class="btn sm gray" onclick="closeModal()">✕</button></div>
+    <input id="stN" placeholder="${dc?'知识点名称，如 导数的几何意义':'章节名称，如 导数及其应用'}" style="width:100%;min-height:40px;margin:8px 0">
+    <select id="stS" style="width:100%;min-height:40px"${dc?' disabled':''}>
       ${['数学','物理','化学','生物','英语','语文'].map(s=>`<option${s===ds?' selected':''}>${s}</option>`).join('')}
     </select>
-    <div class="row" style="margin-top:10px"><button class="btn sm" onclick="starAddNode(document.getElementById('stN').value,document.getElementById('stS').value);closeModal()">添加</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" onclick="starAddNode2(document.getElementById('stN').value,document.getElementById('stS').value,'${esc(dc).replace(/'/g,"")}');closeModal()">添加</button></div>
   </div>`;
+}
+function starAddNode2(name,subj,ch){
+  name=(name||'').trim();if(!name)return toast(ch?'填知识点名称':'填章节名称');
+  starInit();
+  if(ch){
+    if(!CHAPTER_KP[ch])CHAPTER_KP[ch]=[];
+    if(CHAPTER_KP[ch].some(p=>p.n===name))return toast('这个知识点已经有了');
+    CHAPTER_KP[ch].push({n:name,s:'',p:'',f:'',e:''});
+    if(!S.kpTree[subj])S.kpTree[subj]=[];
+    if(!S.kpTree[subj].includes(ch))S.kpTree[subj].push(ch);
+    if(!S.star[name])S.star[name]={name,subj,summary:'',points:'',easy:'',formula:'',review:0,ts:0};
+    save();renderStar();return toast('已添加，点开写总结');
+  }
+  if(S.kpTree[subj]&&S.kpTree[subj].includes(name))return toast('这个章节已经有了');
+  if(!S.kpTree[subj])S.kpTree[subj]=[];
+  S.kpTree[subj].push(name);
+  save();renderStar();return toast('已加章节');
 }
 function starDetail(name){
   starInit();
-  const k=S.star[name]||{name,subj:'未分类'};
+  if(!S.star[name]){
+    const _p=kpPoint(name,starState.chapter||'');
+    const _subj=(_p&&_p.subj)||starState.focus||'未分类';
+    S.star[name]={name,subj:_subj,summary:'',points:'',easy:'',formula:'',review:0,ts:0};
+  }
+  const k=S.star[name];
   const lv=starLevel(k);
   const dep=(S.kpDep&&S.kpDep[k.subj]&&S.kpDep[k.subj][name])||[];
   const next=Object.entries((S.kpDep&&S.kpDep[k.subj])||{}).filter(([a,b])=>(b||[]).includes(name)).map(([a])=>a);
   const relWrong=(S.wrong||[]).filter(w=>(w.point||'').trim()===name);
-  const kb=kpKB(name);
-  const m=document.getElementById('modal');
-  const blk=(t,v,ph)=>`<div style="margin:8px 0"><div class="mini"><b>${t}</b></div>
+  const kb=kpPoint(name,starState.chapter||'')||kpKB(name);
+  let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';document.body.appendChild(m);}
+  const _lbl={summary:'✎ 我的总结',points:'✎ 要点/步骤',formula:'✎ 公式/结论',easy:'✎ 易错点'};
+  const blk=(t,v,ph)=>`<div style="margin:8px 0"><div class="mini"><b>${_lbl[t]||t}</b></div>
     <textarea id="st_${t}" placeholder="${ph}" style="width:100%;min-height:60px;font-size:13px">${esc(v||'')}</textarea></div>`;
   m.innerHTML=`<div class="sheet" style="max-width:560px">
     <div class="row"><b style="font-size:17px">${esc(name)}</b><span style="flex:1"></span><button class="btn sm gray" onclick="closeModal()">✕</button></div>
@@ -694,10 +835,176 @@ const KP_KB={
 };
 const KP_KB_MORE={"推理与证明": {"s": "推理是从已知判断推出新判断；证明是用论据确认命题为真。", "p": "合情推理：归纳、类比，用于发现结论\n演绎推理：三段论，用于证明\n证明方法：综合法、分析法、反证法、数学归纳法", "f": "三段论：大前提→小前提→结论\n数学归纳法：①n=1成立 ②假设n=k推n=k+1", "e": "归纳、类比得到的结论不一定正确\n反证法要先假设结论不成立"}, "物理实验": {"s": "用仪器和测量研究物理规律，重点是仪器读数、误差和数据处理。", "p": "游标卡尺、螺旋测微器读数\n打点计时器求速度加速度\n伏安法测电阻：内外接选择", "f": "逐差法 a=Δx/T²", "e": "有效数字与估读不能丢\n内外接误差来源要分清"}, "化学与生活": {"s": "化学在日常生活、健康、材料、环境中的应用。", "p": "营养物质：糖、油脂、蛋白质、维生素\n材料：金属、无机非金属、高分子\n环境保护常识", "f": "无核心公式，重记忆", "e": "食品添加剂不等于有害物质\n绿色化学从源头减少污染"}, "虚拟语气": {"s": "虚拟语气表示与事实相反或不大可能的假设。", "p": "if从句与现在相反用过去式\n与过去相反用had done\n与将来相反用should/were to", "f": "If I were..., I would...\nIf I had done..., would have done", "e": "主从句时态搭配是常错点\nwish后用虚拟"}, "主谓一致与强调": {"s": "谓语动词与主语在人称数上一致；强调结构用it is...that。", "p": "语法一致、意义一致、就近一致\ntogether with等不影响主语\n强调句可还原检验", "f": "It is/was + 被强调部分 + that/who...", "e": "强调句与定语从句易混\nthere be就近一致"}, "词汇与短语搭配": {"s": "掌握单词的含义、用法及常见搭配。", "p": "动词+介词/副词短语\n词根词缀记词\n近义辨析", "f": "常见搭配积累", "e": "中文直译易错\n一词多义看语境"}, "完形填空技巧": {"s": "在语境中选最恰当的词，考词汇、语法和篇章理解。", "p": "先通读把握大意再填空\n上下文复现线索\n前后逻辑连接", "f": "无", "e": "不要只看空格所在句\n做完要回读检查"}, "阅读理解技巧": {"s": "从文章中获取信息并理解主旨、态度和细节。", "p": "题型：主旨、细节、推理、词义猜测\n题干定位原文\n作者态度看用词褒贬", "f": "无", "e": "不以常识代替原文\n绝对化选项多错"}, "读后续写": {"s": "根据所给短文和段首句续写两段，与原文连贯。", "p": "情节合理、与人物理一致\n动作、心理、环境描写\n照应段首句", "f": "无", "e": "时态一般与原文一致\n语言要自然不过度堆砌"}, "短文改错": {"s": "在短文中找出并改正约10处错误。", "p": "多词、少词、错词\n常考：时态、冠词、介词、代词、主谓一致", "f": "无", "e": "改动要最小\n标点大小写也算"}, "古代诗歌鉴赏": {"s": "赏析诗歌的形象、语言、表达技巧和思想情感。", "p": "意象与意境\n表达技巧：修辞、描写、抒情方式\n常见题材情感", "f": "答题：技巧+分析+情感", "e": "不能脱离诗句空谈情感\n知人论世但要扣文本"}, "语言文字运用": {"s": "考查成语、语病、衔接、得体、标点等综合运用。", "p": "连贯看话题和逻辑\n得体看场合对象\n图文转换", "f": "无", "e": "口语与书面语要区分"}, "作文素材与结构": {"s": "积累素材并搭好文章结构。", "p": "并列、递进、对比结构\n开头点题、结尾升华\n一材多用", "f": "引议联结", "e": "素材不能堆砌\n要扣题分析"}, "小说阅读": {"s": "分析人物、情节、环境、主题和艺术手法。", "p": "人物形象塑造方法\n情节作用\n环境描写作用", "f": "人物+情节+环境+主题", "e": "赏析要结合文本\n术语要准确"}, "散文阅读": {"s": "理解内容、感悟情感、赏析语言与手法。", "p": "形散神聚，抓线索\n句段作用\n重要句子含意", "f": "含意+手法+情感", "e": "不要只翻译句子\n注意虚实结合"}};
 
-function kpKB(n){const k=KP_KB[n]||{};return {s:k.s||'',p:k.p||'',f:k.f||'',e:k.e||''};};
 const KP_ALIAS={"集合与常用逻辑用语": "集合", "函数概念与性质": "函数概念与定义域", "基本初等函数(指数对数幂)": "指数与对数", "三角函数": "三角函数图像与性质", "三角恒等变换": "三角函数图像与性质", "导数及其应用": "导数与单调极值", "立体几何": "立体几何·线面关系", "解析几何(直线与圆)": "直线与圆", "圆锥曲线": "圆锥曲线·椭圆", "概率": "概率与统计", "统计与统计案例": "概率与统计", "平面向量": "向量", "计数原理": "计数原理与二项式", "相互作用与力": "相互作用·力", "曲线运动": "曲线运动与万有引力", "万有引力与航天": "曲线运动与万有引力", "机械能守恒": "功和能", "静电场": "电场", "磁场": "磁场与电磁感应", "电磁感应": "磁场与电磁感应", "交变电流": "交变电流与传感器", "近代物理初步": "近代物理", "物质的分类与转化": "物质组成与分类", "金属及其化合物": "钠及其化合物", "非金属及其化合物": "硫及其化合物", "物质结构 元素周期律": "元素周期律与周期表", "化学反应速率与限度": "化学反应速率与平衡", "电化学基础": "电化学", "有机化合物": "有机化学基础", "细胞的代谢": "细胞呼吸与光合作用", "遗传的基本规律": "遗传的细胞基础与规律", "变异与进化": "基因突变与进化", "内环境与稳态": "生命活动调节", "免疫调节": "生命活动调节", "神经调节": "生命活动调节", "体液调节": "生命活动调节", "种群与群落": "生物与环境", "生态系统": "生物与环境", "生物技术实践": "生物技术实践与工程", "现代生物科技": "生物技术实践与工程", "时态语态": "动词时态", "三大从句(定语/状语/名词性)": "从句", "应用文写作": "书面表达", "文学类文本阅读": "现代文阅读", "名句名篇默写": "古诗文默写", "作文审题立意": "作文"};
 try{Object.assign(KP_KB,KP_KB_MORE);}catch(e){}
 function kpKB(n){const k=KP_KB[n]||KP_KB[KP_ALIAS[n]||'']||{};return {s:k.s||'',p:k.p||'',f:k.f||'',e:k.e||''};}
+
+/* ===== 第三层：章节 → 具体知识点（教材口径，精简） ===== */
+const CHAPTER_KP={
+ /* ---- 数学 ---- */
+ '集合与常用逻辑用语':[
+  {n:'集合的概念与表示',s:'把研究对象称为元素，若干元素组成的整体叫集合；元素具有确定性、互异性、无序性。',p:'常用列举法、描述法、韦恩图表示；分清∈(元素与集合)与⊆(集合与集合)',f:'常见数集：N自然数 N*正整数 Z整数 Q有理数 R实数',e:'∅与{0}、{∅}不同；含参集合别忘讨论空集'},
+  {n:'集合的运算',s:'交、并、补三种基本运算，用韦恩图和数轴辅助。',p:'交集取公共，并集合全部，补集取剩余；连续数集用数轴端点开闭要标清',f:'A∩B、A∪B、∁ᵤA',e:'端点能否取到易错；空集是任何集合子集'},
+  {n:'充分条件与必要条件',s:'若p⇒q，则p是q的充分条件，q是p的必要条件。',p:'判断方向：谁能推出谁；p⇔q为充要条件',f:'p⇒q：p充分q必要',e:'充分/必要方向常搞反；命题改写要注意'},
+  {n:'全称量词与存在量词',s:'全称命题∀与存在命题∃，含否定时要点是量词变、结论否定。',p:'¬(∀x,p)=∃x,¬p；¬(∃x,p)=∀x,¬p',f:'∀ 任意；∃ 存在',e:'否定要同时改量词和结论，只否结论错'}
+ ],
+ '函数概念与性质':[
+  {n:'函数的概念与定义域',s:'函数是从非空数集A到B的对应关系，每个x有唯一y对应。',p:'定义域：分母≠0、偶次根号≥0、对数真数>0、tan有意义；同一函数看定义域和对应法则',f:'求定义域即列限制条件取交集',e:'复合函数f(g(x))定义域别漏内层'},
+  {n:'函数的单调性',s:'在区间上y随x增大而增大(减)即单调增(减)。',p:'定义法：取值-作差-变形-定号；复合函数同增异减',f:'作差f(x1)-f(x2)判号',e:'单调区间不能用并集∪连接'},
+  {n:'函数的奇偶性',s:'f(-x)=f(x)为偶，f(-x)=-f(x)为奇；定义域须关于原点对称。',p:'先看定义域对称；奇函数图象过原点(若有定义)',f:'奇+奇=奇，偶+偶=偶',e:'定义域不对称则非奇非偶'},
+  {n:'函数的值域与最值',s:'值域是函数值集合，常用配方法、单调性、换元、分离常数求。',p:'二次型配方；分式分离常数；结合单调性求端点',f:'',e:'别只代端点，注意开闭区间'}
+ ],
+ '基本初等函数(指数对数幂)':[
+  {n:'指数函数',s:'y=aˣ(a>0且a≠1)，定义域R，值域(0,+∞)，过点(0,1)。',p:'a>1递增，0<a<1递减；图象恒在x轴上方',f:'aᵐ·aⁿ=aᵐ⁺ⁿ；(aᵐ)ⁿ=aᵐⁿ',e:'a的范围决定增减；值域恒正'},
+  {n:'对数函数',s:'y=logₐx是指数函数的反函数，定义域(0,+∞)，过点(1,0)。',p:'a>1递增，0<a<1递减；真数必须>0',f:'logₐMN=logₐM+logₐN；换底logₐb=lnb/lna',e:'真数>0、底数>0且≠1常被忽略'},
+  {n:'幂函数',s:'y=xᵃ，图象随α取值不同而变化，都过(1,1)。',p:'α>0过原点递增；α<0在第一象限递减',f:'',e:'定义域随α变化，如x^(1/2)需x≥0'}
+ ],
+ '三角函数':[
+  {n:'任意角与弧度制',s:'角可正可负可超360°；弧度与角度互换，π=180°。',p:'终边相同角α+2kπ；弧长l=|α|r，扇形面积S=½lr',f:'180°=π，1°=π/180',e:'弧度制下公式才简洁，别混用'},
+  {n:'三角函数定义与诱导公式',s:'用单位圆定义sin/cos/tan；诱导公式奇变偶不变、符号看象限。',p:'记忆口诀：奇变偶不变，符号看象限',f:'sin(π-α)=sinα；cos(π-α)=-cosα',e:'符号判断易错，画象限图'},
+  {n:'图象与性质',s:'y=sinx、cosx、tanx的周期、奇偶、单调、最值。',p:'y=Asin(ωx+φ)：振幅A、周期T=2π/ω、相位φ；平移伸缩变换',f:'T=2π/|ω|',e:'ω对周期影响；左右平移是x整体'}
+ ],
+ '三角恒等变换':[
+  {n:'两角和与差公式',s:'把sin(α±β)、cos(α±β)、tan(α±β)展开。',p:'余弦符号同号、正弦异号；tan分母1∓tanαtanβ',f:'cos(α-β)=cosαcosβ+sinαsinβ',e:'正负号对应易错'},
+  {n:'二倍角与辅助角',s:'二倍角是和角特例；辅助角把asinx+bcosx合成一个三角函数。',p:'sin2α=2sinαcosα；cos2α=cos²α-sin²α',f:'asinx+bcosx=√(a²+b²)sin(x+φ)',e:'cos2α三种形式按需要选用'}
+ ],
+ '解三角形':[
+  {n:'正弦定理',s:'a/sinA=b/sinB=c/sinC=2R，边与对角正弦成比例。',p:'已知两角一边或两边及一边的对角求其它',f:'a=2R·sinA',e:'已知两边及对角可能有两解/一解/无解'},
+  {n:'余弦定理',s:'c²=a²+b²-2ab·cosC，是勾股定理的推广。',p:'已知三边求角或两边夹角求第三边',f:'cosC=(a²+b²-c²)/2ab',e:'求角用余弦避免多解；符号别错'},
+  {n:'面积公式',s:'S=½ab·sinC=½bc·sinA=½ac·sinB。',p:'结合正余弦定理解题',f:'S=½ab·sinC',e:'高与角对应要匹配'}
+ ],
+ '数列':[
+  {n:'数列与通项',s:'数列是按序排列的数；aₙ与Sₙ关系：a₁=S₁，n≥2时aₙ=Sₙ-Sₙ₋₁。',p:'由Sₙ求aₙ要验证n=1；累加法、累乘法、构造法求通项',f:'aₙ=Sₙ-Sₙ₋₁(n≥2)',e:'aₙ=Sₙ-Sₙ₋₁别忘验证n=1'},
+  {n:'等差数列',s:'后项减前项为常数d；通项aₙ=a₁+(n-1)d。',p:'性质：m+n=p+q则aₘ+aₙ=aₚ+a_q；中项2aₙ=aₙ₋₁+aₙ₊₁',f:'Sₙ=n(a₁+aₙ)/2=na₁+n(n-1)d/2',e:'Sₙ是关于n的无常数二次式'},
+  {n:'等比数列',s:'后项比前项为常数q；通项aₙ=a₁qⁿ⁻¹。',p:'m+n=p+q则aₘaₙ=aₚa_q；注意q=1与q≠1',f:'Sₙ=a₁(1-qⁿ)/(1-q) (q≠1)',e:'求和务必先讨论q=1'},
+  {n:'数列求和',s:'常用公式法、错位相减、裂项相消、分组求和。',p:'等差×等比用错位相减；1/n(n+1)型裂项',f:'',e:'错位相减要对齐项数、别漏末项'}
+ ],
+ '不等式':[
+  {n:'不等式性质与比较',s:'用作差法、作商法比较大小；性质注意同向可加、正数可乘。',p:'乘除负数变号；平方需非负',f:'a²+b²≥2ab',e:'两边平方/取倒数要判断正负'},
+  {n:'基本不等式',s:'a,b>0时a+b≥2√(ab)，当且仅当a=b取等。',p:'一正二定三相等；凑配定值求最值',f:'(a+b)/2≥√(ab)',e:'忽略取等条件或定值导致错'},
+  {n:'一元二次不等式',s:'结合二次函数图象求解，看开口和根。',p:'ax²+bx+c>0：先求根再定区间',f:'Δ=b²-4ac',e:'a<0时先化正；含参要分类'}
+ ],
+ '导数及其应用':[
+  {n:'导数的概念与运算',s:'导数是瞬时变化率；f\'(x)=lim Δy/Δx。',p:'基本公式、四则运算、复合函数链式法则',f:'(xⁿ)\'=nxⁿ⁻¹；(sinx)\'=cosx',e:'复合函数链式别漏内层导数'},
+  {n:'导数的几何意义',s:'f\'(x₀)是曲线在x₀处切线斜率。',p:'切线方程y-f(x₀)=f\'(x₀)(x-x₀)；注意"在"与"过"点区别',f:'k=f\'(x₀)',e:'"过某点"切线切点未必是该点'},
+  {n:'导数与单调性极值',s:'f\'>0递增，f\'<0递减；极值点f\'=0且两侧变号。',p:'求单调区间先求定义域，解f\'>0/<0；极值需验证变号',f:'',e:'f\'=0不一定是极值点；最值在极值或端点'}
+ ],
+ '立体几何':[
+  {n:'点线面位置关系',s:'平面的基本性质；空间中线线、线面、面面的平行与垂直。',p:'平行/垂直的判定与性质定理要会用',f:'',e:'定理条件要齐全，如线面垂直需垂直两相交线'},
+  {n:'三视图与表面积体积',s:'由三视图还原几何体；常见几何体的表面积与体积。',p:'柱、锥、台、球公式；三视图长对正高平齐宽相等',f:'V球=4/3πR³；V锥=⅓Sh',e:'三视图虚实线；组合体表面积别重复'},
+  {n:'空间向量与夹角距离',s:'建系用坐标法求线面角、二面角、距离。',p:'方向向量、法向量；cos夹角公式',f:'cosθ=|a·b|/(|a||b|)',e:'二面角注意锐钝；法向量方向'}
+ ],
+ '解析几何(直线与圆)':[
+  {n:'直线的方程与位置关系',s:'斜率、直线方程五种形式；平行与垂直的斜率关系。',p:'点斜式、斜截式、一般式；平行k相等、垂直k₁k₂=-1',f:'k=(y₂-y₁)/(x₂-x₁)',e:'斜率不存在(竖直线)要单独讨论'},
+  {n:'圆的方程',s:'标准式(x-a)²+(y-b)²=r²；一般式x²+y²+Dx+Ey+F=0。',p:'配方法求圆心半径；点与圆、直线与圆位置',f:'圆心(-D/2,-E/2)，r=√(D²+E²-4F)/2',e:'一般式需D²+E²-4F>0才是圆'},
+  {n:'直线与圆、圆与圆',s:'用圆心到直线距离d与r比较判相交相切相离；弦长=2√(r²-d²)。',p:'相切d=r；相交弦长公式；两圆位置看圆心距',f:'弦长=2√(r²-d²)',e:'别漏相离/相含情况'}
+ ],
+ '圆锥曲线':[
+  {n:'椭圆',s:'到两定点距离之和为常数(>2c)的点的轨迹。',p:'a>b>0，c²=a²-b²；定义、标准方程、几何性质',f:'x²/a²+y²/b²=1',e:'a、b、c关系别混；焦点位置看分母'},
+  {n:'双曲线',s:'到两定点距离之差的绝对值为常数的轨迹。',p:'c²=a²+b²；渐近线y=±(b/a)x',f:'x²/a²-y²/b²=1',e:'与椭圆c关系相反；渐近线易忘'},
+  {n:'抛物线',s:'到定点与定直线距离相等的点的轨迹。',p:'四种标准形式；焦点、准线、p的几何意义',f:'y²=2px，焦点(p/2,0)',e:'p与焦点准线距离对应别错'},
+  {n:'直线与圆锥曲线',s:'联立方程、韦达定理、弦长与中点弦问题。',p:'设而不求；判别式与根系；弦长=√(1+k²)|x₁-x₂|',f:'',e:'别漏讨论斜率不存在'}
+ ],
+ '概率':[
+  {n:'古典概型',s:'有限个等可能基本事件；P(A)=A含事件数/总数。',p:'列举、排列组合计数',f:'P(A)=m/n',e:'确保等可能；不重不漏计数'},
+  {n:'几何概型',s:'无限个等可能结果，用长度/面积/体积比求概率。',p:'转化为度量之比',f:'P=度量A/度量总和',e:'测度选对(长度还是面积)'},
+  {n:'条件概率与独立',s:'P(B|A)=P(AB)/P(A)；独立事件P(AB)=P(A)P(B)。',p:'分清互斥与独立；乘法公式',f:'P(B|A)=P(AB)/P(A)',e:'互斥≠独立；有放回/无放回'}
+ ],
+ '统计与统计案例':[
+  {n:'抽样方法',s:'简单随机、系统、分层抽样；分层按比例。',p:'各抽样适用情形',f:'',e:'分层抽样每层按比例抽取'},
+  {n:'用样本估计总体',s:'频率分布直方图、茎叶图；平均数、方差、中位数。',p:'直方图面积=频率；众数最高矩形中点',f:'s²=Σ(xᵢ-x̄)²/n',e:'直方图纵轴是频率/组距'},
+  {n:'回归与独立性检验',s:'线性回归方程、相关关系；K²检验独立性。',p:'最小二乘；回归直线过样本中心',f:'',e:'相关不等于因果'}
+ ],
+ '复数':[
+  {n:'复数概念与运算',s:'z=a+bi，i²=-1；四则运算按多项式处理。',p:'共轭复数、模；除法分子分母乘共轭',f:'|z|=√(a²+b²)',e:'i²=-1；分母实数化'},
+  {n:'复数的几何意义',s:'复数与复平面点、向量一一对应。',p:'模=到原点距离；加减对应向量运算',f:'',e:'虚部是b不带i'}
+ ],
+ '算法与框图':[
+  {n:'程序框图',s:'用起止框、处理框、判断框、流程线表示算法。',p:'顺序、条件、循环三种结构；读懂循环终止条件',f:'',e:'循环初值与步长易错'},
+  {n:'基本算法语句',s:'输入、输出、赋值、条件、循环语句。',p:'赋值号"="含义；当型与直到型循环',f:'',e:'赋值与等于不同'}
+ ],
+ '平面向量':[
+  {n:'向量的概念与线性运算',s:'既有大小又有方向的量；加减、数乘。',p:'三角形/平行四边形法则；共线定理',f:'',e:'向量不能比较大小'},
+  {n:'数量积',s:'a·b=|a||b|cosθ；几何意义是投影乘积。',p:'求夹角、模、垂直(a·b=0)',f:'a·b=x₁x₂+y₁y₂',e:'夹角范围[0,π]；坐标别混'},
+  {n:'坐标运算与应用',s:'用坐标表示向量；解决平行、垂直、夹角、长度问题。',f:'',p:'',e:''}
+ ],
+ '推理与证明':[
+  {n:'合情推理',s:'归纳推理、类比推理，用于发现结论。',p:'由特殊到一般；结论需再证明',f:'',e:'合情推理结论不一定真'},
+  {n:'演绎推理与证明方法',s:'三段论；综合法、分析法、反证法、数学归纳法。',p:'反证先否定结论；数学归纳两步',f:'',e:'归纳假设要用上'}
+ ],
+ '计数原理':[
+  {n:'两个计数原理',s:'分类加法、分步乘法。',p:'分类不重不漏；分步依次完成',f:'',e:'分清分类还是分步'},
+  {n:'排列与组合',s:'排列讲顺序A，组合不讲顺序C。',p:'Aₙᵐ=n!/(n-m)!；Cₙᵐ=Aₙᵐ/m!',f:'Cₙᵐ=Cₙⁿ⁻ᵐ',e:'是否有顺序是判断关键'},
+  {n:'二项式定理',s:'(a+b)ⁿ展开；通项Tᵣ₊₁=Cₙʳaⁿ⁻ʳbʳ。',p:'求指定项、系数；赋值法求和',f:'Tᵣ₊₁=Cₙʳaⁿ⁻ʳbʳ',e:'注意是第r+1项；二项式系数vs系数'}
+ ],
+ /* ---- 物理（主要章节） ---- */
+ '运动的描述':[
+  {n:'质点·位移·速度',s:'质点模型；位移是矢量，路程是标量。',p:'平均速度=位移/时间；瞬时速度',f:'v=Δx/Δt',e:'位移≠路程；平均速度≠平均速率'},
+  {n:'加速度',s:'描述速度变化快慢，a=Δv/Δt，矢量。',p:'a与v同向加速反向减速',f:'a=(v-v₀)/t',e:'a方向与Δv一致，非与v一致'}
+ ],
+ '匀变速直线运动':[
+  {n:'三个基本公式',s:'v=v₀+at，x=v₀t+½at²，v²-v₀²=2ax。',p:'匀变速适用；自由落体a=g',f:'v=v₀+at',e:'先规定正方向，注意符号'},
+  {n:'常用推论',s:'中点速度、连续相等时间位移差Δx=aT²。',p:'初速0时x∝t²；比例关系',f:'Δx=aT²',e:'逐差法求a'}
+ ],
+ '相互作用·力':[
+  {n:'三种常见力',s:'重力、弹力、摩擦力；产生条件与方向。',p:'弹力垂接触面；摩擦力沿接触面',f:'f=μN(滑动)',e:'静摩擦大小不定，按平衡求'},
+  {n:'力的合成分解',s:'平行四边形定则；正交分解。',p:'按效果分解；共点力平衡ΣF=0',f:'',e:'分解要有实际意义'}
+ ],
+ '牛顿运动定律':[
+  {n:'牛顿三定律',s:'惯性定律；F=ma；作用力与反作用力。',p:'F=ma瞬时性、矢量性、同体性',f:'F合=ma',e:'平衡力与相互作用力区别'},
+  {n:'牛顿定律应用',s:'连接体、临界问题；整体法隔离法。',p:'先受力分析再列方程',f:'',e:'超重失重是视重变化'}
+ ],
+ '曲线运动与万有引力':[
+  {n:'抛体运动',s:'平抛：水平匀速+竖直自由落体。',p:'运动的合成与分解',f:'x=v₀t,y=½gt²',e:'两个分运动等时性'},
+  {n:'圆周运动',s:'向心力、向心加速度、线速度角速度。',p:'F向=mv²/r=mω²r',f:'v=ωr',e:'向心力是合力效果，非新力'},
+  {n:'万有引力与航天',s:'F=GMm/r²；天体运动、卫星、宇宙速度。',p:'万有引力提供向心力',f:'GMm/r²=mv²/r',e:'r是到中心天体中心距离'}
+ ],
+ '功和能':[
+  {n:'功和功率',s:'W=Flcosα；P=W/t=Fv。',p:'正负功判断；机车两种起动',f:'W=Flcosα',e:'α是F与位移夹角'},
+  {n:'动能定理与机械能',s:'W合=ΔEk；机械能守恒条件。',p:'动能定理适用广；守恒需只有重力弹力做功',f:'Ek=½mv²',e:'守恒条件判断是关键'}
+ ],
+ /* ---- 化学（主要章节） ---- */
+ '物质组成与分类':[
+  {n:'物质的分类',s:'混合物/纯净物、单质/化合物、酸碱盐氧化物。',p:'胶体、分散系；丁达尔效应',f:'',e:'纯净物有固定组成'},
+  {n:'化学用语与计量',s:'物质的量n、摩尔质量M、气体摩尔体积、物质的量浓度。',p:'n=m/M=N/Nₐ=cV=V/Vm',f:'c=n/V',e:'Vm=22.4L/mol仅标况气体'}
+ ],
+ '离子反应':[
+  {n:'电解质与电离',s:'电解质/非电解质；强弱电解质；电离方程式。',p:'强酸强碱可溶盐完全电离',f:'',e:'单质混合物既非电解质也非非电解质'},
+  {n:'离子方程式',s:'写、拆、删、查；判断能否大量共存。',p:'难溶、弱电解质、气体、单质不拆',f:'',e:'电荷、原子守恒；共存看反应'}
+ ],
+ '氧化还原反应':[
+  {n:'基本概念',s:'化合价升降=电子转移；氧化剂还原剂。',p:'升失氧还(还原剂)，降得还氧(氧化剂)',f:'',e:'口诀别记混'},
+  {n:'配平与计算',s:'电子守恒配平；氧化剂还原剂电子得失相等。',p:'化合价升降总数相等',f:'',e:'先标化合价再配平'}
+ ],
+ '元素周期律与周期表':[
+  {n:'原子结构与周期表',s:'核外电子排布；周期、族的排列规律。',p:'周期=电子层数，主族=最外层电子数',f:'',e:'电子排布规律'},
+  {n:'元素周期律',s:'原子半径、金属性非金属性、化合价随原子序数周期性变化。',p:'同周期左→右非金属性增强；同主族上→下金属性增强',f:'',e:'半径比较规律'}
+ ],
+ '化学反应速率与平衡':[
+  {n:'反应速率',s:'v=Δc/Δt；浓度、温度、压强、催化剂影响。',p:'速率比=化学计量数比',f:'v=Δc/Δt',e:'固体纯液体浓度视为常数'},
+  {n:'化学平衡与移动',s:'动态平衡；勒夏特列原理。',p:'浓度/温度/压强改变平衡移动方向',f:'K=生成物/反应物浓度幂',e:'催化剂不改变平衡'}
+ ],
+ '电化学':[
+  {n:'原电池',s:'化学能→电能；负极氧化正极还原。',p:'构成条件；电极反应式书写',f:'',e:'负极失电子'},
+  {n:'电解池',s:'电能→化学能；阳极氧化阴极还原。',p:'放电顺序；电镀、精炼',f:'',e:'阳极若为活性电极自身溶解'}
+ ],
+ '有机化学基础':[
+  {n:'烃',s:'烷烯炔、苯；同系物、同分异构、取代加成。',p:'结构决定性质；碳原子成键特点',f:'',e:'同分异构书写不重不漏'},
+  {n:'烃的衍生物',s:'卤代烃、醇、酚、醛、羧酸、酯；官能团性质。',p:'官能团决定性质；典型反应(酯化、水解)',f:'',e:'反应条件影响产物'}
+ ]
+};
+
+/* 取某章节的知识点：有细分返回细分，否则退回“章节本身”作为一个知识点 */
+function getChapterPoints(ch){
+  if(CHAPTER_KP[ch]&&CHAPTER_KP[ch].length)return CHAPTER_KP[ch].map(p=>({name:p.n,s:p.s||'',p:p.p||'',f:p.f||'',e:p.e||''}));
+  const kb=kpKB(ch);
+  return [{name:ch,s:kb.s,p:kb.p,f:kb.f,e:kb.e}];
+}
+/* 知识点内容查找：细分知识点 + 原KP_KB */
+function kpPoint(name,ch){
+  if(ch&&CHAPTER_KP[ch]){const f=CHAPTER_KP[ch].find(p=>p.n===name);if(f)return {s:f.s||'',p:f.p||'',f:f.f||'',e:f.e||''};}
+  return kpKB(name);
+}
 
 /* ---------- ① 第一步提示 ---------- */
 const TIP_TPL={
@@ -925,7 +1232,7 @@ function renderRecite2(){
 }
 function rcForm(id){
   const r=(S.recite2||[]).find(x=>x.id===id)||{subj:'数学',kp:'',title:'',blank:'',answer:'',tip:''};
-  const m=document.getElementById('modal');
+  let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';document.body.appendChild(m);}
   m.innerHTML=`<div class="sheet">
     <div class="row"><b>默写条目</b><span style="flex:1"></span><button class="btn sm gray" onclick="closeModal()">✕</button></div>
     <div class="mini" style="margin:6px 0">挖空用下划线，如：等差通项 an=a1+(__)d，答案栏写 n-1</div>
@@ -1372,7 +1679,7 @@ function ptsHTML(pts){
 }
 function showPointsDetail(idx){
   const q=(qState.list||[])[idx]||curQuizQ();
-  const m=document.getElementById('modal');
+  let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';document.body.appendChild(m);}
   m.innerHTML=`<div class="sheet"><h3>📌 采分细则 · 满分 ${q.fullScore||12}分</h3>
    ${ptsHTML(q.points)}
    <div class="mini" style="margin-top:8px;background:var(--green2);padding:6px;border-radius:6px">
@@ -1394,7 +1701,7 @@ function curQuizList(){
 }
 function showUpd(){
   const u=(S.upd&&S.upd.url)||'';
-  const m=document.getElementById('modal');
+  let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';document.body.appendChild(m);}
   m.innerHTML='<div class="sheet"><h3>🔄 更新接口</h3>'+
   '<div class="mini">已内置你的GitHub直链，<b>一般不用改</b>，直接点“检查更新”即可。点检查更新会比对版本号，有新版可一键拉取，<b>你的数据不受影响</b>。留空=用内置默认地址。</div>'+
   '<label>更新地址（留空用内置默认）</label><input id="updUrl" value="'+esc(u)+'" placeholder="'+DEFAULT_UPD_URL+'">'+
@@ -1466,7 +1773,7 @@ function pStop(){if(pTimer){clearInterval(pTimer);pTimer=null;}}
 function exitPaper(){
   pStop();
   if(!pState.on){go('mock');return;}
-  const m=document.getElementById('modal');
+  let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';document.body.appendChild(m);}
   m.innerHTML=`<div class="sheet"><h3>退出套卷答题</h3>
    <div class="mini" style="margin-bottom:8px">当前：${esc(pState.paper)} · 第${pState.idx+1}题 · 剩余 ${fmtMMSS(pState.left)}</div>
    <button class="btn block" onclick="keepPaper()">💾 保留进度（时间一起暂停，下次接着做）</button>
@@ -1560,7 +1867,7 @@ function manualScore(from,idx){
   const full=(q&&(q.fullScore||(q.type==='solve'?12:0)))||12;
   const cur=(st.aiGrade&&st.aiGrade[idx]&&st.aiGrade[idx].score!=null)?st.aiGrade[idx].score
     :(st.self&&st.self[idx]!=null?Math.round(st.self[idx]/100*full):'');
-  const m=document.getElementById('modal');
+  let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';document.body.appendChild(m);}
   m.innerHTML=`<div class="sheet"><h3>✍️ 手动改分</h3>
    <div class="mini">本题满分 ${full} 分${q&&q.points?` · 采分点合计 ${ptsTotal(q.points)}分`:''}</div>
    ${q&&q.points?`<div style="margin-top:6px;max-height:180px;overflow:auto">${ptsHTML(q.points)}</div>`:''}
@@ -1627,7 +1934,7 @@ ${pts}
 function confirmGrade(from,idx,full){
   const st=from==='quiz'?qState:mockState;
   const g=st.aiGrade&&st.aiGrade[idx];if(!g)return;
-  const m=document.getElementById('modal');
+  let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';document.body.appendChild(m);}
   m.innerHTML=`<div class="sheet"><h3>🤖 AI批改结果 · 请确认</h3>
    <div style="font-size:26px;font-weight:800;color:var(--green)">${g.score} <span style="font-size:13px;color:#888;font-weight:400">/ ${full} 分</span></div>
    ${g.items&&g.items.length?`<div style="margin-top:8px">${g.items.map(it=>`<div class="mini" style="margin:5px 0;padding:6px;background:${it.got>=it.full?'var(--green2)':'#fdeeeb'};border-radius:6px">
@@ -2348,6 +2655,7 @@ function showPlan(){
   out.innerHTML=`<div class="mini">${new Date(S.lastPlan.ts).toLocaleString()} 生成：</div>${fmtPlan(S.lastPlan.text)}`;
 }
 function mockInput(v){mockState.answers[mockState.idx]=v;}
+function mockSelf(v){mockState.self=mockState.self||{};mockState.self[mockState.idx]=+v;const el=document.getElementById('selfv');if(el)el.textContent=v+'%';}
 function finishMock(){mockState.done=true;renderMock();}
 function resetMock(){mockState={list:[],idx:0,answers:[],done:false,title:'',self:{}};renderMock();}
 // 各科目高考题型分布（全覆盖摸底用）：题型→[题数,每题分]
