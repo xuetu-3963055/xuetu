@@ -115,6 +115,7 @@ summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--blue)}
   <div class="card">
     <h3>快捷入口</h3>
     <div class="row">
+      <button class="btn ghost sm" onclick="go('star')">✨ 星图</button>
       <button class="btn ghost sm" onclick="go('quiz')">✏️ 刷题</button>
       <button class="btn ghost sm" onclick="go('mock')">📝 摸底</button>
       <button class="btn ghost sm" onclick="go('wrong')">📕 错题</button>
@@ -244,7 +245,17 @@ summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--blue)}
       <button class="btn sm gray" onclick="clearLocalBak()">删除本地缓存备份</button>
       <button class="btn sm red" onclick="clearAll()">清空全部数据</button>
     </div>
-    <div class="mini" style="margin-top:4px">当前版本：v<span id="curVer">7</span>　·　更新地址已内置为你的GitHub直链，点“检查更新”即可</div>
+    <div class="card" style="margin-top:8px">
+      <div class="row"><b>⏱ 复习间隔</b><span style="flex:1"></span><span class="mini">默写/背诵的遗忘曲线</span></div>
+      <div class="mini" style="margin:6px 0">当前：<b id="ivlNow">${(S.cfg&&S.cfg.ivl||DEF_IVL).join(' / ')}</b> 天　<span style="opacity:.7">（默对一次往后推一阶，默错回第1阶）</span></div>
+      <div class="row" style="gap:6px">
+        <input id="ivlInp" placeholder="如 1,3,7,15" value="${(S.cfg&&S.cfg.ivl||DEF_IVL).join(',')}" style="flex:1;min-height:38px">
+        <button class="btn sm" onclick="setIVL(document.getElementById('ivlInp').value)">保存</button>
+        <button class="btn sm ghost" onclick="setIVL('1,3,7,15')">恢复默认</button>
+      </div>
+      <div class="mini" style="margin-top:6px;opacity:.75">用逗号隔开，最多8档。想拉长记忆就加大后面的数，想多练就减小。</div>
+    </div>
+    <div class="mini" style="margin-top:4px">当前版本：v<span id="curVer">9</span>　·　更新地址已内置为你的GitHub直链，点“检查更新”即可</div>
     <div class="mini" style="margin-top:4px">"删除本地缓存备份"只清程序自动存的滚动缓存（不影响你导出的文件）；"清空全部数据"会连错题/题库一起清空，谨慎。</div>
   </div>
 </div>
@@ -255,6 +266,7 @@ summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--blue)}
 <div class="page" id="pg-paperResult"></div>
 <div class="page" id="pg-chat"></div>
 <div class="page" id="pg-score"></div>
+<div class="page" id="pg-star"></div>
 <!-- 底部导航 -->
 <div class="tabbar">
   <button data-tab="home" class="on" onclick="go('home')"><span class="ic">🏠</span>首页</button>
@@ -270,7 +282,7 @@ summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--blue)}
 
 <script>
 /* ============================================================
-   学途 v4 新增：①第一步提示 ②错题间隔重复 ③知识星图 ④雷达图 ⑤知识点默写填空
+      学途：第一步提示·间隔复习·知识星图·默写
    ============================================================ */
 
 /* ---------- 知识点依赖表（内置，可手动改） ---------- */
@@ -328,163 +340,236 @@ const KP_DEP={
 };
 const SUBJ_COLOR={'数学':'#e5698b','物理':'#5b8def','化学':'#3fbf9f','生物':'#f0a742','英语':'#8a7bf0','语文':'#d9534f'};
 
-/* ---------- 星图数据：从错题+摸底统计 ---------- */
-function starInit(){ if(!S.star)S.star={}; if(!S.kpDep){S.kpDep=JSON.parse(JSON.stringify(KP_DEP));} }
-function starBump(kp,subj,type,aided){
-  if(!kp||kp==='未分类')return;
-  starInit();
-  const k=S.star[kp]||(S.star[kp]={subj:subj||'未分类',name:kp,right:0,wrong:0,aided:0,ts:Date.now()});
-  if(subj&&k.subj==='未分类')k.subj=subj;
-  if(type==='right')k.right++; else if(type==='aided'){k.aided++;k.right++;} else k.wrong++;
-  k.ts=Date.now();
-  save();
-}
-/* 全量重建（导入旧数据时用）：从错题本统计 */
-function starRebuild(){
-  starInit();
-  S.star={};
-  (S.wrong||[]).forEach(w=>{
-    const kp=(w.point||'').trim();
-    if(!kp||kp==='未分类')return;
-    const k=S.star[kp]||(S.star[kp]={subj:w.subj||'未分类',name:kp,right:0,wrong:0,aided:0,ts:w.ts||Date.now()});
-    k.wrong++;
-  });
-  save();
-}
-/* 掌握状态：0未测 1样本<3 2值得巩固 3独立答对较多 */
-function starLevel(k){
-  const n=(k.right||0)+(k.wrong||0);
-  if(n===0)return 0;
-  if(n<3)return 1;
-  const rate=(k.right||0)/n;
-  if(k.wrong>=3&&rate<0.6)return 2;
-  if(rate>=0.8&&k.right>=3)return 3;
-  return rate<0.7?2:1;
-}
-const STAR_LV=[
- {c:'#cfd6df',t:'未测'},
- {c:'#e7a8bb',t:'样本少于3次'},
- {c:'#e04a5f',t:'值得巩固'},
- {c:'#3fbf9f',t:'独立答对较多'}
+/* ================= 星图 = 知识点总结本（v8 重构）
+   知识点来自内置知识树 / 自己添加；每个知识点可写总结、要点、易错、公式
+   错题只作为“佐证”挂在旁边，不再用来生成星图骨架 ================= */
+const KP_TREE={
+ '数学':['集合与常用逻辑用语','函数概念与性质','基本初等函数(指数对数幂)','三角函数','三角恒等变换','解三角形','数列','不等式','导数及其应用','立体几何','解析几何(直线与圆)','圆锥曲线','概率','统计与统计案例','复数','算法与框图','平面向量','推理与证明','计数原理'],
+ '物理':['运动的描述','匀变速直线运动','相互作用与力','牛顿运动定律','曲线运动','万有引力与航天','机械能守恒','动量','静电场','恒定电流','磁场','电磁感应','交变电流','机械振动与机械波','光学','热学','近代物理初步','物理实验'],
+ '化学':['物质的量','物质的分类与转化','离子反应','氧化还原反应','金属及其化合物','非金属及其化合物','物质结构 元素周期律','化学反应与能量','化学反应速率与限度','水溶液中的离子平衡','电化学基础','有机化合物','化学实验基础','化学与生活'],
+ '生物':['细胞的分子组成','细胞的结构','细胞的代谢','细胞的增殖与分化','遗传的基本规律','基因的本质与表达','变异与进化','内环境与稳态','免疫调节','神经调节','体液调节','种群与群落','生态系统','生物技术实践','现代生物科技'],
+ '英语':['时态语态','非谓语动词','三大从句(定语/状语/名词性)','虚拟语气','情态动词','主谓一致与强调','词汇与短语搭配','完形填空技巧','阅读理解技巧','应用文写作','读后续写','短文改错'],
+ '语文':['论述类文本阅读','文学类文本阅读','文言文阅读','古代诗歌鉴赏','名句名篇默写','语言文字运用','作文审题立意','作文素材与结构','小说阅读','散文阅读']
+};
+const MASTER_LV=[
+ {c:'#cfd6df',t:'没写总结'},
+ {c:'#f0c36d',t:'写了没复习'},
+ {c:'#e7a8bb',t:'复习过'},
+ {c:'#3fbf9f',t:'掌握牢固'}
 ];
 const KP_PAGE=12;
-let starState={subj:'全部',page:0};
+let starState={subj:'全部',page:0,mode:'tree'};
+
+function starInit(){
+  if(!S.star)S.star={};
+  if(!S.kpDep)S.kpDep=JSON.parse(JSON.stringify(KP_DEP));
+  if(!S.kpTree)S.kpTree=JSON.parse(JSON.stringify(KP_TREE));
+}
+/* 掌握度：看总结内容 + 复习次数，不再看错题 */
+function starLevel(k){
+  if(!k)return 0;
+  const has=(k.summary||'').trim()||(k.points||'').trim()||(k.formula||'').trim();
+  if(!has)return 0;
+  const r=k.review||0;
+  if(r>=3)return 3;
+  if(r>=1)return 2;
+  return 1;
+}
+/* 从知识树补齐：把内置知识点铺进 star（不覆盖已有内容） */
+function starSyncTree(){
+  starInit();
+  let n=0;
+  Object.entries(S.kpTree).forEach(([subj,arr])=>{
+    (arr||[]).forEach(name=>{
+      if(!S.star[name]){S.star[name]={name,subj,summary:'',points:'',easy:'',formula:'',review:0,ts:0};n++;}
+      else if(S.star[name].subj==='未分类'){S.star[name].subj=subj;}
+    });
+  });
+  save();return n;
+}
+/* 只保留知识树里的点（慎用：会删掉自己加的不在树里的？不，自己加的保留） */
+function starAddNode(name,subj){
+  starInit();
+  name=(name||'').trim();if(!name)return toast('填知识点名称');
+  if(S.star[name])return toast('这个知识点已经有了');
+  S.star[name]={name,subj:subj||'数学',summary:'',points:'',easy:'',formula:'',review:0,ts:0};
+  if(subj){S.kpTree[subj]=S.kpTree[subj]||[];if(!S.kpTree[subj].includes(name))S.kpTree[subj].push(name);}
+  save();renderStar();toast('已添加，点进去写总结');
+}
+function starDelNode(name){
+  uiConfirm('删掉知识点「'+name+'」？它写的总结也会一起删。',()=>{
+    delete S.star[name];
+    Object.values(S.kpTree).forEach(a=>{const i=(a||[]).indexOf(name);if(i>=0)a.splice(i,1);});
+    save();renderStar();toast('已删');
+  });
+}
+/* 错题钩子：只累加佐证，不新建知识点 */
+function starHookFromWrong(w){
+  if(!w)return;
+  starInit();
+  const kp=(w.point||'').trim();if(!kp||kp==='未分类')return;
+  if(!S.star[kp])return;
+  S.star[kp].wrongCnt=(S.star[kp].wrongCnt||0)+1;
+  S.star[kp].ts=Date.now();save();
+}
 
 function renderStar(){
   starInit();
   const subs=['全部','数学','物理','化学','生物','英语','语文'];
   const all=Object.values(S.star);
   const list=all.filter(k=>starState.subj==='全部'||k.subj===starState.subj);
-  // 分科计数
   const cnt={};all.forEach(k=>{cnt[k.subj]=(cnt[k.subj]||0)+1;});
-  let h=`<div class="card" style="background:linear-gradient(135deg,#fdf2f5,#f4f7fd)">
-    <div style="font-size:11px;letter-spacing:2px;color:#e5698b;font-weight:800">KNOWLEDGE CONSTELLATION</div>
-    <div style="font-size:22px;font-weight:800;margin:4px 0">把知识，连成你的星图。</div>
-    <div class="mini">点一颗星，查看前置知识、练习记录，再去做针对练习。</div>
+  const written=all.filter(k=>starLevel(k)>0).length;
+  let h=`<div class="row" style="margin-bottom:6px"><button class="btn sm ghost" onclick="go('home')">← 返回首页</button><span style="flex:1"></span><span class="mini">✨ 知识星图</span></div>
+  <div class="card" style="background:linear-gradient(135deg,#fdf2f5,#f4f7fd)">
+    <div style="font-size:11px;letter-spacing:2px;color:#e5698b;font-weight:800">KNOWLEDGE MAP · 知识点总结</div>
+    <div style="font-size:22px;font-weight:800;margin:4px 0">把知识，总结成你的星图。</div>
+    <div class="mini">每颗星是一个知识点，点进去写总结/要点/易错/公式。已写 ${written} / ${all.length} 个。</div>
     <div class="row" style="gap:10px;margin-top:8px;flex-wrap:wrap;font-size:11px">
-      ${STAR_LV.map((l,i)=>`<span style="display:inline-flex;align-items:center;gap:4px"><i style="width:11px;height:11px;border-radius:50%;background:${l.c};display:inline-block"></i>${l.t}</span>`).join('')}
+      ${MASTER_LV.map(l=>`<span style="display:inline-flex;align-items:center;gap:4px"><i style="width:11px;height:11px;border-radius:50%;background:${l.c};display:inline-block"></i>${l.t}</span>`).join('')}
     </div>
     <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">
       ${subs.map(s=>`<button class="btn sm ${starState.subj===s?'':'ghost'}" style="padding:4px 10px;${starState.subj===s?'background:'+(SUBJ_COLOR[s]||'var(--blue)')+';color:#fff':''}" onclick="starState.subj='${s}';starState.page=0;renderStar()">${s}${s==='全部'?`(${all.length})`:`(${cnt[s]||0})`}</button>`).join('')}
     </div>
+    <div class="row" style="gap:6px;margin-top:8px">
+      <button class="btn sm" onclick="starAddForm()">＋ 加知识点</button>
+      <button class="btn sm ghost" onclick="starState.mode=(starState.mode==='tree'?'list':'tree');renderStar()">${starState.mode==='tree'?'🌐 切到总结视图':'🌳 切到知识树'}</button>
+    </div>
   </div>`;
 
-  if(!list.length){
-    h+=`<div class="card empty">还没有知识点数据<br><span class="mini">做错题（填知识点）或导入题目后，星图会自动点亮</span>
-      <div class="row" style="justify-content:center;margin-top:10px"><button class="btn sm" onclick="starRebuild();renderStar()">🔄 从错题本重建星图</button></div></div>`;
+  if(starState.mode==='tree'){
+    h+=renderStarTree();
     return mountStar(h);
   }
-  // 排序：值得巩固优先 → 样本少 → 未测 → 已掌握
-  const rank=k=>{const lv=starLevel(k);return lv===2?0:lv===1?1:lv===0?2:3;};
-  list.sort((a,b)=>rank(a)-rank(b)||(b.wrong||0)-(a.wrong||0)||(b.ts||0)-(a.ts||0));
+  if(!list.length){
+    h+=`<div class="card empty">这个科目还没有知识点<br><span class="mini">点上面「＋加知识点」自己加，或切到知识树从内置骨架挑</span></div>`;
+    return mountStar(h);
+  }
+  const rank=k=>{const lv=starLevel(k);return lv===0?0:lv===1?1:lv===2?2:3;};
+  list.sort((a,b)=>rank(a)-rank(b)||(b.wrongCnt||0)-(a.wrongCnt||0)||(b.ts||0)-(a.ts||0));
   const tp=Math.max(1,Math.ceil(list.length/KP_PAGE));
   if(starState.page>=tp)starState.page=tp-1;
   const cur=list.slice(starState.page*KP_PAGE,starState.page*KP_PAGE+KP_PAGE);
-  // 网格（按科目分区着色）+ 连线
   h+=`<div class="card" style="position:relative;overflow:hidden">
-    <svg id="starLines" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></svg>
     <div id="starGrid" style="position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:14px 6px;padding:6px 0 4px">
-    ${cur.map((k,i)=>{
-      const lv=starLevel(k),c=STAR_LV[lv].c;
-      const n=(k.right||0)+(k.wrong||0);
+    ${cur.map(k=>{
+      const lv=starLevel(k),c=MASTER_LV[lv].c;
+      const has=(k.summary||'').trim();
       return `<div class="starNode" data-kp="${esc(k.name)}" onclick="starDetail('${esc(k.name).replace(/'/g,"")}')" style="text-align:center;cursor:pointer">
-        <div style="width:${20+Math.min(18,(k.wrong||0)*3)}px;height:${20+Math.min(18,(k.wrong||0)*3)}px;border-radius:50%;background:${c};margin:0 auto 6px;box-shadow:0 0 0 3px ${(SUBJ_COLOR[k.subj]||'#ccc')}22"></div>
+        <div style="width:22px;height:22px;border-radius:50%;background:${c};margin:0 auto 6px;box-shadow:0 0 0 3px ${(SUBJ_COLOR[k.subj]||'#ccc')}22"></div>
         <div style="font-size:11.5px;font-weight:700;line-height:1.3">${esc(k.name)}</div>
-        <div style="font-size:9.5px;color:var(--sub);margin-top:2px">${lv===3?('独立答对 '+(k.right||0)):(n?('对'+(k.right||0)+'/错'+(k.wrong||0)):'还没开始')}</div>
+        <div style="font-size:9.5px;color:var(--sub);margin-top:2px">${has?('复习'+(k.review||0)+'次'):'没写总结'}${k.wrongCnt?' · 错'+k.wrongCnt:''}</div>
       </div>`;}).join('')}
     </div>
-    <div class="mini" style="margin-top:8px">箭头从前置知识指向后续知识 · 圆圈外圈颜色=科目 · 大小=错题数</div>
+    <div class="mini" style="margin-top:8px">圆圈颜色=掌握度 · 外圈=科目 · 错N=这个知识点关联错题数（只作参考）</div>
     <div class="row" style="margin-top:8px">
       <button class="btn sm gray" onclick="starPage(-1)" ${starState.page===0?'disabled':''}>← 上一片星空</button>
       <span style="flex:1;text-align:center;font-size:12px;color:var(--sub)">${starState.page+1} / ${tp}</span>
       <button class="btn sm gray" onclick="starPage(1)" ${starState.page>=tp-1?'disabled':''}>下一片星空 →</button>
     </div>
     <div class="row" style="gap:6px;margin-top:8px">
-      <button class="btn sm ghost" onclick="starRebuild();renderStar()">🔄 从错题本重建</button>
       <button class="btn sm ghost" onclick="starExport()">📤 导出星图</button>
       <button class="btn sm ghost" onclick="starImport()">📥 导入星图</button>
     </div>
   </div>`;
   return mountStar(h);
 }
-function mountStar(h){
-  const el=document.getElementById('pg-star');if(el)el.innerHTML=h;
-  setTimeout(drawStarLines,60);
+/* 知识树视图：按科目分区列出内置知识点，写了总结的打勾 */
+function renderStarTree(){
+  starInit();
+  const subs=(starState.subj==='全部')?Object.keys(S.kpTree):[starState.subj];
+  let h='';
+  subs.forEach(s=>{
+    const arr=S.kpTree[s]||[];
+    if(!arr.length)return;
+    const done=arr.filter(n=>starLevel(S.star[n])>0).length;
+    const op=(starState.open[s]!==undefined)?!!starState.open[s]:(starState.subj==='全部'||starState.subj===s);
+    h+=`<div class="card" style="padding:9px 11px">
+      <div class="row" style="cursor:pointer" onclick="starToggleBranch('${s}')">
+        <b style="color:${SUBJ_COLOR[s]||'var(--blue)'}">${op?'▾':'▸'} ${s}</b>
+        <span style="flex:1"></span><span class="mini">${done}/${arr.length} 已总结</span>
+      </div>
+      ${op?`<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
+      ${arr.map(n=>{
+        const lv=starLevel(S.star[n]);
+        return `<button class="btn sm ${lv?'':'ghost'}" style="padding:4px 10px;${lv?'background:'+MASTER_LV[lv].c+';color:#111;border:0':''}" onclick="event.stopPropagation();starDetail('${esc(n).replace(/'/g,"")}')">${esc(n)}</button>`;
+      }).join('')}
+      </div>
+      <div class="row" style="margin-top:7px"><button class="btn sm ghost" style="padding:3px 9px" onclick="event.stopPropagation();starAddForm('${s}')">＋ 在本分支加知识点</button></div>`:''}
+    </div>`;
+  });
+  h+=`<div class="mini" style="text-align:center;opacity:.7">点科目分支展开 ▸ ，再点知识点看教材总结</div>`;
   return h;
 }
+function mountStar(h){
+  const el=document.getElementById('pg-star');if(el)el.innerHTML=h;
+  return h;
+}
+function starToggleBranch(s){starState.open[s]=!starState.open[s];renderStar();}
 function starPage(d){starState.page+=d;renderStar();}
-function drawStarLines(){
-  const svg=document.getElementById('starLines');const grid=document.getElementById('starGrid');
-  if(!svg||!grid)return;
-  const nodes=[...grid.querySelectorAll('.starNode')];
-  const pos={};nodes.forEach(n=>{pos[n.dataset.kp]=n;});
-  const gb=grid.getBoundingClientRect(),sb=svg.getBoundingClientRect();
-  const ox=gb.left-sb.left,oy=gb.top-sb.top;
-  let out='';
-  nodes.forEach(n=>{
-    const kp=n.dataset.kp;
-    const pre=(S.kpDep&&S.kpDep[S.star[kp]?.subj]&&S.kpDep[S.star[kp].subj][kp])||[];
-    pre.forEach(p=>{
-      const t=pos[p];if(!t)return;
-      const a=n.querySelector('div'),b=t.querySelector('div');
-      const r1=a.getBoundingClientRect(),r2=b.getBoundingClientRect();
-      const x1=ox+r1.left+r1.width/2-sb.left+ (r1.left-sb.left-ox) - (r1.left-sb.left-ox) + (r1.left-sb.left-ox);
-      const X1=(r1.left-sb.left)+r1.width/2, Y1=(r1.top-sb.top)+r1.height/2;
-      const X2=(r2.left- (r2.left-sb.left))+r2.width/2, Y2=(r2.top-sb.top)+r2.height/2;
-      out+=`<line x1="${X1}" y1="${Y1}" x2="${X2}" y2="${Y2}" stroke="#e5698b" stroke-width="1" opacity=".35"/>
-        <polygon points="${X2},${Y2} ${X2-5},${Y2-4} ${X2-4},${Y2-5}" fill="#e5698b" opacity=".5"/>`;
-    });
-  });
-  svg.innerHTML=out;
+function starAddForm(defSubj){
+  const m=document.getElementById('modal');
+  const ds=defSubj||'数学';
+  m.innerHTML=`<div class="sheet" style="max-width:460px">
+    <div class="row"><b>加知识点</b><span style="flex:1"></span><button class="btn sm gray" onclick="closeModal()">✕</button></div>
+    <input id="stN" placeholder="知识点名称，如 导数的几何意义" style="width:100%;min-height:40px;margin:8px 0">
+    <select id="stS" style="width:100%;min-height:40px">
+      ${['数学','物理','化学','生物','英语','语文'].map(s=>`<option${s===ds?' selected':''}>${s}</option>`).join('')}
+    </select>
+    <div class="row" style="margin-top:10px"><button class="btn sm" onclick="starAddNode(document.getElementById('stN').value,document.getElementById('stS').value);closeModal()">添加</button></div>
+  </div>`;
 }
 function starDetail(name){
-  const k=S.star[name]||{name,subj:'未分类',right:0,wrong:0,aided:0};
+  starInit();
+  const k=S.star[name]||{name,subj:'未分类'};
   const lv=starLevel(k);
   const dep=(S.kpDep&&S.kpDep[k.subj]&&S.kpDep[k.subj][name])||[];
   const next=Object.entries((S.kpDep&&S.kpDep[k.subj])||{}).filter(([a,b])=>(b||[]).includes(name)).map(([a])=>a);
   const relWrong=(S.wrong||[]).filter(w=>(w.point||'').trim()===name);
+  const kb=kpKB(name);
   const m=document.getElementById('modal');
-  m.innerHTML=`<div class="sheet" style="max-width:520px">
+  const blk=(t,v,ph)=>`<div style="margin:8px 0"><div class="mini"><b>${t}</b></div>
+    <textarea id="st_${t}" placeholder="${ph}" style="width:100%;min-height:60px;font-size:13px">${esc(v||'')}</textarea></div>`;
+  m.innerHTML=`<div class="sheet" style="max-width:560px">
     <div class="row"><b style="font-size:17px">${esc(name)}</b><span style="flex:1"></span><button class="btn sm gray" onclick="closeModal()">✕</button></div>
-    <div class="mini" style="margin:6px 0">科目：${k.subj} · 状态：<b style="color:${STAR_LV[lv].c}">${STAR_LV[lv].t}</b> · 独立答对 ${k.right||0} / 错 ${k.wrong||0}${k.aided?' · 用提示答对 '+k.aided:''}</div>
-    ${dep.length?`<div style="margin:8px 0"><div class="mini"><b>先回顾这些前置知识：</b></div><div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${dep.map(d=>`<button class="btn sm ghost" style="padding:3px 9px" onclick="closeModal();starDetail('${esc(d).replace(/'/g,"")}')">${esc(d)} ↗</button>`).join('')}</div></div>`:''}
+    <div class="mini" style="margin:6px 0">科目：${k.subj} · 掌握：<b style="color:${MASTER_LV[lv].c}">${MASTER_LV[lv].t}</b>${k.review?' · 已复习 '+k.review+' 次':''}${k.wrongCnt?' · 关联错题 '+k.wrongCnt:''}</div>
+    ${kb.s?`<div style="margin:8px 0;padding:9px 10px;border-radius:9px;background:linear-gradient(135deg,#f3f8ff,#fdf6f8);border:1px solid var(--line)">
+      <div class="mini" style="margin-bottom:4px"><b>📖 教材总结（内置，下面写同样的栏目即可覆盖）</b></div>
+      <div style="font-size:13px;line-height:1.7">${esc(kb.s)}</div>
+      ${kb.p?`<div class="mini" style="margin-top:6px"><b>要点</b></div><div style="font-size:12.5px;line-height:1.7;white-space:pre-wrap">${esc(kb.p)}</div>`:''}
+      ${kb.f?`<div class="mini" style="margin-top:6px"><b>公式/结论</b></div><div style="font-size:12.5px;line-height:1.7;white-space:pre-wrap">${esc(kb.f)}</div>`:''}
+      ${kb.e?`<div class="mini" style="margin-top:6px"><b>易错点</b></div><div style="font-size:12.5px;line-height:1.7;white-space:pre-wrap">${esc(kb.e)}</div>`:''}
+    </div>`:''}
+    ${blk('summary',k.summary,kb.s?'想用自己的话覆盖，写这里；留空则用内置':'一句话讲清这个知识点是什么（自己的话）')}
+    ${blk('points',k.points,'要点/步骤，一行一条')}
+    ${blk('formula',k.formula,'公式、定理、结论')}
+    ${blk('easy',k.easy,'易错点、坑、注意条件')}
+    ${dep.length?`<div class="mini" style="margin:8px 0"><b>前置知识：</b><div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${dep.map(d=>`<button class="btn sm ghost" style="padding:3px 9px" onclick="starSaveDetail('${esc(name).replace(/'/g,"")}');starDetail('${esc(d).replace(/'/g,"")}')">${esc(d)} ↗</button>`).join('')}</div></div>`:''}
     ${next.length?`<div class="mini" style="margin:8px 0"><b>后续知识：</b>${next.map(esc).join('、')}</div>`:''}
-    <div class="mini" style="margin:8px 0"><b>相关错题 ${relWrong.length} 道</b>${relWrong.slice(0,3).map(w=>`<div style="border-left:2px solid var(--line);padding:4px 8px;margin:4px 0">${esc((w.stem||'').slice(0,60))}</div>`).join('')}</div>
-    <div class="row" style="gap:6px;flex-wrap:wrap">
-      <button class="btn sm" onclick="closeModal();starDrill('${esc(name).replace(/'/g,"")}')">🎯 ${relWrong.length?'重做这些错题':'5 道针对练习'}</button>
-      <button class="btn sm ghost" onclick="closeModal();starRecite('${esc(name).replace(/'/g,"")}')">📝 知识点默写</button>
-      <button class="btn sm ghost" onclick="starManual('${esc(name).replace(/'/g,"")}')">✍️ 改记录</button>
+    ${relWrong.length?`<div class="mini" style="margin:8px 0"><b>相关错题 ${relWrong.length} 道</b>${relWrong.slice(0,3).map(w=>`<div style="border-left:2px solid var(--line);padding:4px 8px;margin:4px 0">${esc((w.stem||'').slice(0,60))}</div>`).join('')}</div>`:''}
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">
+      <button class="btn sm" onclick="starSaveDetail('${esc(name).replace(/'/g,"")}')">💾 保存总结</button>
+      <button class="btn sm ghost" onclick="starReview('${esc(name).replace(/'/g,"")}')">✅ 复习了一次</button>
+      <button class="btn sm ghost" onclick="closeModal();starRecite('${esc(name).replace(/'/g,"")}')">📝 默写</button>
+      <button class="btn sm gray" onclick="starDelNode('${esc(name).replace(/'/g,"")}')">🗑 删</button>
     </div>
-    <div class="mini" style="margin-top:8px;opacity:.7">提示：独立答对 / 用提示答对 分开记录；箭头从前置指向后续。</div>
   </div>`;
 }
-function starManual(name){
-  const k=S.star[name]||{name,right:0,wrong:0};
-  const r=prompt('独立答对次数',k.right||0);if(r===null)return;
-  const w=prompt('答错次数',k.wrong||0);if(w===null)return;
-  const a=prompt('用提示后答对次数',k.aided||0);if(a===null)return;
-  Object.assign(k,{name,subj:k.subj||'未分类',right:+r||0,wrong:+w||0,aided:+a||0,ts:Date.now()});
-  S.star[name]=k;save();closeModal();renderStar();toast('已更新');
+function starSaveDetail(name){
+  const k=S.star[name];if(!k)return;
+  const g=t=>{const el=document.getElementById('st_'+t);return el?el.value:'';};
+  const _kb=kpKB(name);
+  k.summary=g('summary').trim()||_kb.s||'';
+  k.points=g('points').trim()||_kb.p||'';
+  k.formula=g('formula').trim()||_kb.f||'';
+  k.easy=g('easy').trim()||_kb.e||'';
+  k.ts=Date.now();save();toast('总结已保存');renderStar();
+}
+function starReview(name){
+  const k=S.star[name];if(!k)return;
+  starSaveDetail(name);
+  k.review=(k.review||0)+1;k.ts=Date.now();save();
+  closeModal();renderStar();toast('复习 +1，掌握度会跟着涨');
 }
 function starDrill(name){
   const rel=(S.wrong||[]).filter(w=>(w.point||'').trim()===name);
@@ -499,7 +584,7 @@ function starRecite(name){
   go('recite');
 }
 function starExport(){
-  const t=JSON.stringify({star:S.star,kpDep:S.kpDep},null,1);
+  const t=JSON.stringify({star:S.star,kpDep:S.kpDep,kpTree:S.kpTree},null,1);
   const b=new Blob([t],{type:'application/json'});const a=document.createElement('a');
   a.href=URL.createObjectURL(b);a.download='学途星图.json';a.click();toast('已导出');
 }
@@ -509,18 +594,110 @@ function starImport(){
     r.onload=()=>{try{const d=JSON.parse(r.result);
       if(d.star)S.star=Object.assign({},S.star,d.star);
       if(d.kpDep)S.kpDep=Object.assign({},S.kpDep,d.kpDep);
+      if(d.kpTree)S.kpTree=Object.assign({},S.kpTree,d.kpTree);
       save();renderStar();toast('星图已导入');}catch(err){toast('文件格式不对');}};
     r.readAsText(f);};
   i.click();
 }
-/* 错题新增时自动挂到星图（钩子） */
-function starHookFromWrong(w){
-  if(!w)return;
-  starInit();
-  const kp=(w.point||'').trim();if(!kp||kp==='未分类')return;
-  const k=S.star[kp]||(S.star[kp]={subj:w.subj||'未分类',name:kp,right:0,wrong:0,aided:0,ts:Date.now()});
-  k.wrong=(k.wrong||0)+1;k.ts=Date.now();save();
-}
+
+
+/* ===== 内置知识点内容：按教材表述精简 ===== */
+const KP_KB={
+"集合":{"s":"具有某种特定性质的对象的全体叫集合，其中每个对象叫元素。","p":"元素与集合用∈或∉；集合之间用⊆、⊂、=\n常用数集：N自然数、N*正整数、Z整数、Q有理数、R实数\n表示法：列举法{1,2,3}、描述法{x|x>1}\n子集个数：n个元素有2ⁿ个子集、2ⁿ−1个真子集","f":"A∩B={x|x∈A且x∈B}\nA∪B={x|x∈A或x∈B}\n∁ᵤA={x|x∈U且x∉A}\ncard(A∪B)=card(A)+card(B)−card(A∩B)","e":"∅和{∅}不一样：∅没有元素，{∅}有一个元素\n∈只用于元素与集合，⊆只用于集合与集合\n空集是任何集合的子集，别漏掉讨论"},
+"函数概念与定义域":{"s":"设A、B是非空数集，对A中每个x，按某个对应法则，B中都有唯一的y与它对应，就叫函数，记作y=f(x)。","p":"三要素：定义域、值域、对应法则\n定义域优先：看到式子先看x能取什么\n相同函数要定义域和对应法则都一样","f":"偶函数f(−x)=f(x)，关于y轴对称\n奇函数f(−x)=−f(x)，关于原点对称","e":"别忘：分母≠0、偶次根号内≥0、对数真数>0、tan中x≠π/2+kπ\n分段函数是一个函数，不是几个"},
+"函数单调性":{"s":"在区间D上，x₁<x₂时总有f(x₁)<f(x₂)就叫增函数，反之叫减函数。","p":"定义法四步：取值→作差→变形→定号下结论\n求导法：f′(x)>0递增，f′(x)<0递减\n复合函数：同增异减","f":"f′(x)>0 ⇒ 递增\nf′(x)<0 ⇒ 递减\n复合y=f(g(x))：内外同向则增，反向则减","e":"单调区间写成区间，多个区间用“和”或逗号，别用∪连\n先求定义域，再在定义域里谈单调"},
+"二次函数与方程":{"s":"二次函数y=ax²+bx+c(a≠0)，图像是抛物线，是高中函数的“基本功”。","p":"a定开口，对称轴x=−b/2a\n△定根的个数：>0两不等根，=0两等根，<0无实根\n韦达定理联系根与系数","f":"顶点式 y=a(x−h)²+k\n△=b²−4ac\nx₁+x₂=−b/a，x₁x₂=c/a","e":"闭区间最值要看对称轴在不在区间内\n含参问题先讨论开口和△，再讨论轴的位置"},
+"指数与对数":{"s":"指数与对数互为逆运算：aᵇ=N ⇄ logₐN=b。","p":"同底相乘指数加，相除指数减\n对数解题先化同底、化简真数\n对数函数y=logₐx过(1,0)，a>1增，0<a<1减","f":"aᵐ·aⁿ=aᵐ⁺ⁿ；aᵐ÷aⁿ=aᵐ⁻ⁿ；(aᵐ)ⁿ=aᵐⁿ\nlogₐ(MN)=logₐM+logₐN\n换底：logₐb=log꜀b/log꜀a","e":"底数a>0且a≠1，真数N>0，忘记讨论底数是常见失分\nlg以10为底，ln以e为底"},
+"三角函数图像与性质":{"s":"y=Asin(ωx+φ)描述周期振动：A管高矮，ω管疏密，φ管左右平移。","p":"五点法：令ωx+φ取0、π/2、π、3π/2、2π\n先平移后伸缩更稳\n诱导口诀：奇变偶不变，符号看象限","f":"周期T=2π/|ω|\nsin²α+cos²α=1，tanα=sinα/cosα\nsin(α±β)=sinαcosβ±cosαsinβ\ncos2α=cos²α−sin²α","e":"平移量是|φ|/ω，不是|φ|，最常错\n角度制与弧度制别混用"},
+"解三角形":{"s":"用正弦定理、余弦定理把三角形的边和角互相求出来。","p":"两角一边→正弦定理；两边夹角→余弦定理\n判断解的个数看大边对大角\n面积公式按已知条件选","f":"a/sinA=b/sinB=c/sinC=2R\na²=b²+c²−2bc·cosA\nS=½ab·sinC","e":"正弦定理求角可能两解（锐角/钝角），别漏解\n内角和π可用于化简"},
+"向量":{"s":"既有大小又有方向的量叫向量，可以几何画，也可以坐标算。","p":"加减法用平行四边形/三角形法则\n数量积结果是数，不是向量\n坐标法把几何变代数","f":"a·b=|a||b|cosθ=x₁x₂+y₁y₂\n|a|²=a·a\na⊥b ⇄ a·b=0","e":"夹角θ∈[0,π]，不是[0,π/2)\n向量不能比较大小，不能写a>b"},
+"数列":{"s":"按一定次序排列的一列数叫数列，等差、等比是两种基本模型。","p":"等差：相邻差定值d；等比：相邻比定值q\naₙ与Sₙ：n=1单独算，n≥2用Sₙ−Sₙ₋₁\n求通项常用累加、累乘、构造","f":"等差 aₙ=a₁+(n−1)d，Sₙ=n(a₁+aₙ)/2\n等比 aₙ=a₁qⁿ⁻¹，Sₙ=a₁(1−qⁿ)/(1−q)\naₙ=Sₙ−Sₙ₋₁ (n≥2)","e":"用aₙ=Sₙ−Sₙ₋₁必须单独验算n=1\n等比求和要讨论q=1与q≠1"},
+"不等式":{"s":"用大小关系表达量的限制，基本不等式是求最值的利器。","p":"基本不等式：一正二定三相等\n一元二次不等式：先求根，再看开口定区间\n含参要分类讨论","f":"a+b≥2√(ab)（a,b>0，a=b时取等）\nax²+bx+c>0：△定根，开口定方向","e":"用基本不等式前必须确认各项为正\n取等条件不成立时不能直接套"},
+"直线与圆":{"s":"直线用斜率和方程描述，圆用圆心和半径描述，位置关系靠距离判断。","p":"斜率k=(y₂−y₁)/(x₂−x₁)，垂直时k₁k₂=−1\n直线与圆比较d与r；圆与圆比较圆心距与半径和差","f":"点斜式 y−y₀=k(x−x₀)\n圆 (x−a)²+(y−b)²=r²\nd=|Aa+Bb+C|/√(A²+B²)\nd<r相交，d=r相切，d>r相离","e":"斜率不存在（竖直线）要单独讨论\nAx+By+C=0中A、B不能同时为0"},
+"圆锥曲线·椭圆":{"s":"平面内到两定点距离之和为常数（大于两定点距离）的点的轨迹叫椭圆。","p":"常数记作2a，两定点距离2c，a>c\nb²=a²−c²\n焦点在哪个轴看谁分母大","f":"x²/a²+y²/b²=1（a>b>0）\na²=b²+c²\ne=c/a（0<e<1）","e":"默认a>b，别把焦点轴搞反\n焦半径、弦长优先用定义"},
+"圆锥曲线·双曲线":{"s":"平面内到两定点距离之差的绝对值为常数（小于两定点距离）的点的轨迹叫双曲线。","p":"有两条渐近线，先画渐近线再画曲线\nc²=a²+b²，与椭圆相反\n焦点在实轴上","f":"x²/a²−y²/b²=1\nc²=a²+b²\ne=c/a（e>1）\n渐近线 y=±(b/a)x","e":"渐近线里a、b位置易写反\ne>1，别与椭圆混"},
+"圆锥曲线·抛物线":{"s":"平面内到定点与定直线距离相等的点的轨迹叫抛物线。","p":"p是焦点到准线的距离\n开口方向看一次项与系数符号\n焦点弦常用定义化简","f":"y²=2px（p>0），焦点(p/2,0)，准线x=−p/2\ne=1","e":"焦点是(p/2,0)不是(p,0)\n弦长优先用定义转化"},
+"立体几何·线面关系":{"s":"用平行与垂直刻画点、线、面的位置关系，是立体几何的推理基础。","p":"线面平行：平面外一线平行平面内一线\n线面垂直：垂直平面内两条相交直线\n三垂线定理用于找垂线","f":"线面平行 ⇄ 存在平面内一线与之平行\n线面垂直 ⇒ 垂直平面内所有线","e":"判定定理里“相交”不能漏\n由线线平行推不出线面平行"},
+"立体几何·体积与表面积":{"s":"柱、锥、台、球的体积与表面积公式，关键是把高和底面找准。","p":"锥体有1/3，柱体没有\n补形、割补是常用技巧","f":"V柱=Sh；V锥=⅓Sh\nS球=4πR²，V球=(4/3)πR³","e":"别把锥体的1/3丢掉\n三视图：长对正、高平齐、宽相等"},
+"导数与切线":{"s":"导数f′(x₀)是函数在x₀处的变化率，几何意义是该点切线斜率。","p":"常见函数求导要背熟\n切线用点斜式\n“在某点切线”与“过某点切线”不同","f":"(xⁿ)′=nxⁿ⁻¹；(eˣ)′=eˣ；(lnx)′=1/x\n(sinx)′=cosx；(cosx)′=−sinx\n(uv)′=u′v+uv′","e":"过某点的切线：该点未必是切点，要设切点\n复合求导别漏内层"},
+"导数与单调极值":{"s":"f′(x)正负决定增减；f′(x)=0的点还要看左右是否变号才是极值点。","p":"步骤：定义域→求导→解f′=0→列表→结论\n极值看变号，最值看端点与极值","f":"f′>0增，f′<0减\n极值：f′左右变号\n恒成立问题常转为最值","e":"f′(x₀)=0推不出极值，如y=x³在0处\n端点不是极值点"},
+"概率与统计":{"s":"概率刻画随机事件发生的可能性，统计用样本估计总体。","p":"古典概型：有限且等可能\n几何概型按长度、面积、体积比\n条件概率与独立性","f":"P(A∪B)=P(A)+P(B)−P(AB)\n独立 P(AB)=P(A)P(B)\nE(X)=Σxᵢpᵢ","e":"互斥与独立不是一回事\n放回与不放回算法不同"},
+"复数":{"s":"形如a+bi(a,b∈R)的数叫复数，i²=−1。","p":"实部a、虚部b（虚部不带i）\n共轭复数a−bi\n复数可比模，不可比大小","f":"i²=−1\n(a+bi)(a−bi)=a²+b²\n|z|=√(a²+b²)","e":"虚部是b不是bi\n不能写z₁>z₂"},
+"算法与框图":{"s":"程序框图用图形符号表示算法，有顺序、条件、循环三种基本结构。","p":"判断框菱形，一进两出\n循环要理清初值、条件、步长","f":"循环：初值→条件→循环体→更新","e":"循环次数易多算或少算一次\n“是/否”方向别搞反"},
+"计数原理与二项式":{"s":"分类用加法，分步用乘法；排列讲顺序，组合不讲顺序。","p":"先分类后分步，先选后排\n特殊元素、特殊位置优先","f":"Aⁿₘ=n!/(n−m)!；Cⁿₘ=n!/(m!(n−m)!)\n通项 Tᵣ₊₁=Cⁿᵣaⁿ⁻ʳbʳ","e":"排列与组合的区别就是有没有顺序\n通项里r从0开始"},
+"数学建模与应用题":{"s":"把实际问题翻译成数学关系，求解后再翻译回实际结论。","p":"先设变量、写定义域\n常见模型：函数最值、数列、不等式、概率\n答要写实际意义","f":"无统一公式，重在建模","e":"忘写定义域和单位常扣分\n答句要对应问题"},
+"运动的描述":{"s":"用位移、速度、加速度描述物体位置随时间的变化。","p":"质点、参考系是理想模型\n位移是矢量，路程是标量\n加速度描述速度变化快慢","f":"v=Δx/Δt；a=Δv/Δt\n匀变速：v=v₀+at，x=v₀t+½at²","e":"位移与路程只有单向直线运动才相等\n加速度与速度反向即减速"},
+"匀变速直线运动":{"s":"加速度恒定的直线运动，是运动学第一个定量模型。","p":"五个量知三求二\n中间时刻速度等于平均速度\n先定正方向","f":"v=v₀+at；x=v₀t+½at²；v²−v₀²=2ax\nΔx=aT²；v̄=(v₀+v)/2","e":"刹车问题先算停下用时，别套成倒车\n自由落体是v₀=0、a=g的特例"},
+"相互作用·力":{"s":"力是物体间的相互作用，重力、弹力、摩擦力是三种常见力。","p":"弹力垂直于接触面\n摩擦力分静摩擦与滑动摩擦\n分析顺序：一重二弹三摩擦四其他","f":"G=mg（g≈9.8m/s²）\nf=μN（滑动）\nF=kx（胡克定律）","e":"静摩擦力大小由平衡条件求，不能套μN\n绳只能拉不能推"},
+"力的合成与分解":{"s":"几个力的作用效果可用一个合力替代，遵循平行四边形定则。","p":"同一直线直接加减\n互成角度用平行四边形或三角形\n正交分解最通用","f":"|F₁−F₂|≤F≤F₁+F₂\nFₓ=Fcosθ，Fᵧ=Fsinθ","e":"合力不一定大于分力\n分解要按效果分解"},
+"牛顿运动定律":{"s":"第一定律讲惯性，第二定律定量描述力与加速度，第三定律讲作用力与反作用力。","p":"F=ma是力与运动的桥梁\n整体法、隔离法配合\n超重失重看加速度方向","f":"F合=ma\n作用力与反作用力等大、反向、作用在两个物体上","e":"作用力反作用力与平衡力不同\n单位用国际制"},
+"曲线运动与万有引力":{"s":"速度沿切线，合外力指向弯曲一侧；万有引力提供天体圆周运动的向心力。","p":"平抛=水平匀速+竖直自由落体\n向心力由实际受力提供\n天体问题列GMm/r²=mv²/r","f":"aₙ=v²/r=ω²r\nF=GMm/r²\nT²∝r³（开普勒第三定律）","e":"向心力不是新力\n第一宇宙速度7.9km/s"},
+"功和能":{"s":"功是能量转化的量度，动能定理与功能关系是解题主线。","p":"动能定理适用任何过程，优先考虑\n机械能守恒要判断条件\n功率有平均与瞬时","f":"W=Flcosθ；P=W/t=Fv\nEₖ=½mv²；Eₚ=mgh；W合=ΔEₖ","e":"摩擦力做功与路径有关\n守恒条件要严格判断"},
+"动量":{"s":"动量mv是矢量，冲量Ft是力对时间的积累；合外力为零时动量守恒。","p":"动量定理：合外力冲量=动量变化\n守恒条件：合外力为零或某方向为零","f":"I=Ft=Δp\nm₁v₁+m₂v₂=m₁v₁′+m₂v₂′","e":"要定正方向，写成代数和\n完全非弹性碰撞动能损失最多"},
+"机械振动与机械波":{"s":"简谐运动回复力与位移成正比反向；机械波是振动在介质中的传播。","p":"弹簧振子、单摆是典型模型\n横波纵波看方向关系\n波的叠加、干涉、衍射","f":"F=−kx；T=2π√(m/k)\nT=2π√(L/g)；v=λf","e":"质点不随波迁移\n波长、频率、波速决定因素不同"},
+"电场":{"s":"电荷周围存在电场，场强描述力的性质，电势描述能的性质。","p":"电场线疏密表强弱，切线表方向\n等势面与电场线垂直\n电容器C=Q/U","f":"E=F/q；E=kQ/r²（点电荷）\nF=kQ₁Q₂/r²；U=Ed；W=qU\nC=εS/4πkd","e":"场强由场源决定，与试探电荷无关\n电势高低与场强大小无必然关系"},
+"恒定电流":{"s":"电荷定向移动形成电流，电路分析靠欧姆定律与串并联规律。","p":"串并联电流、电压、电阻关系\n闭合电路欧姆定律含内阻\n电表和滑动变阻器","f":"I=U/R；R=ρL/S\nE=I(R+r)；P=UI=I²R","e":"电表内阻要看题设\n输出功率最大时R=r"},
+"磁场与电磁感应":{"s":"磁体与电流周围有磁场；磁通量变化产生感应电流，遵守楞次与法拉第定律。","p":"安培定则判方向，左手定则判受力\n楞次定律：阻碍磁通量变化\n右手定则用于切割","f":"F=BIL；f=qvB；Φ=BS\nE=nΔΦ/Δt；E=BLv","e":"左手判受力，右手判感应电流，别用反\n“阻碍”不是“阻止”"},
+"交变电流与传感器":{"s":"大小方向随时间周期性变化的电流叫交变电流，正弦式最常用。","p":"中性面磁通最大、电动势为零\n变压器只改电压不改频率\n传感器把非电学量转成电学量","f":"e=Eₘsinωt；Eₘ=NBSω\nU₁/U₂=n₁/n₂；有效值=峰值/√2","e":"交流电压表测有效值\n变压器不能改变直流电压"},
+"热学":{"s":"分子动理论解释热现象，热力学定律描述热与功的转换。","p":"温度是分子平均动能的标志\n内能由温度、体积、物质的量决定","f":"pV/T=常量\nΔU=Q+W","e":"热量不能说“含有”\n绝对零度不可达到"},
+"光学":{"s":"光在均匀介质中沿直线传播，遇界面反射折射，具有波粒二象性。","p":"反射定律、折射定律\n全反射条件\n干涉衍射体现波动性","f":"n=sinθ₁/sinθ₂=c/v\nsinC=1/n；双缝Δx=Lλ/d","e":"折射率总大于1\n全反射两条件缺一不可"},
+"近代物理":{"s":"从光电效应到原子结构、原子核，揭示微观世界规律。","p":"光电效应体现粒子性\n玻尔能级跃迁\n核反应守恒","f":"E=hν；Eₖ=hν−W₀\nΔE=hν=Eₘ−Eₙ；ΔE=Δmc²","e":"能否发生光电效应只看频率\n半衰期是统计规律"},
+"物质组成与分类":{"s":"物质由元素组成，按组成和性质可分为纯净物、混合物、单质、化合物等。","p":"纯净物与混合物看成分\n酸碱盐氧化物按组成区分\n胶体有丁达尔效应","f":"n=m/M；c=n/V\nVm≈22.4L/mol（标况）","e":"同素异形体是单质\n22.4L/mol只适用于标况气体"},
+"物质的量":{"s":"物质的量n表示粒子集合多少，单位是摩尔（mol）。","p":"n是宏观量与微观粒子数的桥梁\nNₐ≈6.02×10²³\n配制溶液：算称溶移洗定摇","f":"n=N/Nₐ=m/M=V/Vm=cV；c=n/V","e":"Vm=22.4L/mol只在标况气体时成立\n定容仰视俯视造成误差"},
+"离子反应":{"s":"在水溶液中有离子参加的反应叫离子反应，离子方程式反映反应实质。","p":"写拆删查四步\n能拆：强酸强碱可溶盐；不拆：单质、氧化物、沉淀、弱电解质、气体","f":"H⁺+OH⁻=H₂O\n常见离子检验","e":"微溶物作生成物不拆\n电荷与原子都要守恒"},
+"氧化还原反应":{"s":"有电子转移（化合价升降）的反应叫氧化还原反应。","p":"升失氧、降得还\n配平用化合价升降守恒\n氧化性：氧化剂>氧化产物","f":"化合价升降总数相等\n得失电子守恒","e":"氧化剂被还原，还原剂被氧化\n同种元素价态变化只靠拢不交叉"},
+"钠及其化合物":{"s":"钠是活泼金属，Na₂O、Na₂O₂、Na₂CO₃、NaHCO₃是常见化合物。","p":"钠保存在煤油中，与水反应浮熔游响红\nNa₂O₂可作供氧剂","f":"2Na+2H₂O=2NaOH+H₂↑\n2Na₂O₂+2CO₂=2Na₂CO₃+O₂","e":"钠着火用干沙，不能用水或CO₂\n苏打Na₂CO₃，小苏打NaHCO₃"},
+"铁及其化合物":{"s":"铁有+2、+3两种常见价态，Fe²⁺与Fe³⁺转化是考点核心。","p":"Fe³⁺遇KSCN变红\nFe²⁺易被氧化，保存要加铁粉","f":"2Fe²⁺+Cl₂=2Fe³⁺+2Cl⁻\n2Fe³⁺+Fe=3Fe²⁺","e":"与氧化性酸生成Fe³⁺，与非氧化性酸生成Fe²⁺\nFe₃O₄中鐵有+2和+3"},
+"铝及其化合物":{"s":"铝是两性金属，Al₂O₃和Al(OH)₃既能与酸又能与强碱反应。","p":"表面有致密氧化膜\nAl(OH)₃两性\n明矾净水","f":"2Al+2NaOH+6H₂O=2Na[Al(OH)₄]+3H₂↑\nAl(OH)₃+OH⁻=[Al(OH)₄]⁻","e":"偏铝酸根旧教材写AlO₂⁻\n铝遇浓硝酸常温钝化"},
+"氯及其化合物":{"s":"氯气是活泼非金属单质，氯的化合物用于消毒、漂白。","p":"氯气黄绿色、有毒、能溶于水\n氯水三分子四离子\n漂白粉有效成分Ca(ClO)₂","f":"Cl₂+H₂O⇌HCl+HClO\nCl₂+2NaOH=NaCl+NaClO+H₂O","e":"液氯是纯净物，氯水是混合物\n干燥氯气无漂白性，起作用的是HClO"},
+"硫及其化合物":{"s":"硫有−2、+4、+6价，SO₂与浓硫酸性质是重点。","p":"SO₂有漂白性（暂时）和还原性\n浓硫酸吸水性、脱水性、强氧化性","f":"SO₂+2H₂S=3S↓+2H₂O\nCu+2H₂SO₄(浓)→CuSO₄+SO₂↑+2H₂O","e":"SO₂漂白可逆，氯水漂白不可逆\n浓硫酸使铁铝钝化"},
+"氮及其化合物":{"s":"氮的固定、氨、硝酸是核心内容，与农业工业密切相关。","p":"氨易溶于水，水溶液显碱性\n铵盐与碱放氨气\n浓稀硝酸都有强氧化性","f":"N₂+3H₂⇌2NH₃\n3Cu+8HNO₃(稀)=3Cu(NO₃)₂+2NO↑+4H₂O","e":"金属与硝酸一般不生成H₂\nNO遇空气变红棕NO₂"},
+"元素周期律与周期表":{"s":"元素性质随原子序数递增呈周期性变化，根源是核外电子排布的周期性。","p":"同周期左→右金属性减弱\n同主族上→下金属性增强\n位置—结构—性质互推","f":"原子半径、金属性、非金属性、最高价含氧酸酸性递变","e":"金属性看失电子难易，不是多少\n比非金属性要用最高价含氧酸"},
+"化学键与分子结构":{"s":"使离子或原子相结合的强烈相互作用叫化学键，有离子键、共价键、金属键。","p":"离子化合物可同时含共价键\n共价键分极性与非极性\n电子式、结构式","f":"八电子稳定结构\n键能、键长、键角","e":"含共价键的不一定是共价化合物（如NaOH）\n稀有气体不含化学键"},
+"化学反应与能量":{"s":"化学反应伴随能量变化，断键吸热、成键放热。","p":"放热：反应物总能量>生成物\n热化学方程式标状态和ΔH\n盖斯定律叠加求ΔH","f":"ΔH=生成物总能量−反应物总能量\nΔH=断键吸热−成键放热","e":"ΔH放热为负\n系数表示物质的量，可为分数"},
+"化学反应速率与平衡":{"s":"速率描述快慢，平衡描述限度，外部条件能改变二者。","p":"影响因素：浓度、压强、温度、催化剂\n平衡标志：正逆速率相等、浓度不变\n勒夏特列原理","f":"v=Δc/Δt\nK=生成物浓度幂之积/反应物浓度幂之积","e":"固体、纯液体不写进K\n催化剂不改变平衡移动"},
+"水溶液中的离子平衡":{"s":"电离、水解、沉淀溶解平衡都属于水溶液中的离子平衡。","p":"弱电解质部分电离\n水解：有弱才水解，谁弱谁水解\n三大守恒","f":"Kw=1×10⁻¹⁴（25℃）\nKₐ·Kʜ=Kw","e":"电离水解都微弱，别写完全\n比较浓度先看主次"},
+"电化学":{"s":"原电池把化学能转电能，电解池把电能转化学能，本质都是氧化还原。","p":"原电池：负极氧化、正极还原\n电解池：阳极氧化、阴极还原\n电极反应式书写","f":"电子：负极→正极\n与电源正极相连的是阳极","e":"负极不一定是活泼金属\n电解与电镀要分清"},
+"有机化学基础":{"s":"有机物以碳为骨架，官能团决定性质。","p":"同系物结构相似、差n个CH₂\n同分异构：碳链、位置、官能团\n官能团决定反应类型","f":"烷烃CₙH₂ₙ₊₂；烯烃CₙH₂ₙ","e":"同系物必须结构相似\n苯不是单双键交替"},
+"化学实验基础":{"s":"基本操作、物质检验、制备与分离是化学实验核心能力。","p":"仪器使用与注意\n气体制备、除杂、干燥、收集顺序\n过滤、蒸发、萃取、滴定","f":"常见离子检验\n干燥剂选择","e":"除杂不能引入新杂质\n收集看密度与溶解性"},
+"化学计算":{"s":"以物质的量为中心，关键是关系式与守恒。","p":"守恒：质量、电荷、电子、原子\n关系式法、差量法、极值法","f":"n=m/M=N/Nₐ=cV\n电子守恒 n(失)=n(得)","e":"单位要统一\n计算基于配平的方程式"},
+"细胞的分子组成":{"s":"细胞由元素和化合物构成，水、无机盐、糖类、脂质、蛋白质、核酸是六大类。","p":"C是最基本元素，O是鲜重最多\n蛋白质结构层次\n核酸存储遗传信息","f":"水分子数=肽键数=氨基酸数−肽链数","e":"糖类不都是能源物质（如纤维素）\n环肽、二硫键要特殊算"},
+"细胞的结构":{"s":"细胞膜、细胞器、细胞核构成细胞结构体系，结构与功能相适应。","p":"流动镶嵌模型\n细胞器分工\n原核与真核区别","f":"分泌蛋白合成运输路径","e":"原核细胞无核膜但有核糖体\n不是所有植物细胞都有叶绿体"},
+"物质进出细胞":{"s":"细胞膜控制物质进出，方式有被动运输、主动运输、胞吞胞吐。","p":"自由扩散、协助扩散不耗能\n主动运输逆浓度、耗能、需载体\n质壁分离","f":"渗透条件：半透膜+浓度差","e":"协助扩散与主动运输都要载体\n质壁分离不适用动物细胞"},
+"酶与ATP":{"s":"酶是活细胞产生的具有催化作用的有机物，多数是蛋白质；ATP是直接能源物质。","p":"高效性、专一性、条件温和\n温度、pH影响活性\nATP与ADP转化","f":"ATP⇌ADP+Pi+能量","e":"高温使酶失活不可逆\n酶只降低活化能，不提供能量"},
+"细胞呼吸与光合作用":{"s":"呼吸分解有机物放能，光合合成有机物储能。","p":"有氧呼吸三阶段场所\n无氧呼吸产物酒精或乳酸\n光反应与暗反应","f":"C₆H₁₂O₆+6O₂→6CO₂+6H₂O+能量\nCO₂+H₂O→(CH₂O)+O₂","e":"二者不是简单逆过程\n净光合=总光合−呼吸"},
+"细胞的增殖与分化":{"s":"细胞通过分裂增殖，通过分化形成组织，衰老凋亡是正常历程。","p":"有丝分裂各时期特点\n减数分裂图像识别\n细胞全能性","f":"染色体、DNA数量变化曲线","e":"赤道板不是真实结构\n同源染色体分离在减Ⅰ"},
+"遗传的细胞基础与规律":{"s":"基因在染色体上，分离定律与自由组合定律是遗传学基础。","p":"分离定律：等位基因随同源染色体分离\n自由组合：非同源染色体上非等位基因\n伴性遗传","f":"Aa×Aa→3:1；AaBb自交→9:3:3:1","e":"自由组合的前提是非同源染色体\n伴性遗传要写性染色体"},
+"基因的本质与表达":{"s":"DNA是遗传物质，通过转录翻译表达为蛋白质。","p":"DNA双螺旋\n半保留复制\n中心法则","f":"A-T、G-C配对\n转录、翻译过程","e":"密码子在mRNA上，反密码子在tRNA上\n复制与转录模板原料不同"},
+"基因突变与进化":{"s":"可遗传变异来源：基因突变、基因重组、染色体变异；进化以种群为单位。","p":"基因突变不定向\n基因重组在减数分裂\n自然选择决定方向","f":"基因频率计算\n哈代-温伯格平衡","e":"变异在前选择在后\n新物种标志是生殖隔离"},
+"生命活动调节":{"s":"神经、体液、免疫调节共同维持内环境稳态。","p":"反射弧五部分\n分级调节与反馈调节\n免疫三道防线","f":"静息电位与动作电位","e":"激素不组成结构也不供能\n体液调节不等于激素调节"},
+"生物与环境":{"s":"种群、群落、生态系统层层递进，物质循环与能量流动是功能。","p":"J型和S型增长\n群落垂直、水平结构\n生态系统成分与营养结构","f":"能量传递效率10%~20%","e":"能量不能循环\n分解者不一定是微生物"},
+"生物技术实践与工程":{"s":"微生物培养、传统发酵、基因工程、细胞工程、胚胎工程。","p":"无菌技术、培养基、接种\n基因工程四步\n植物组织培养","f":"限制酶、连接酶、运载体；PCR","e":"灭菌与消毒程度不同\n工具酶不能写错"},
+"名词":{"s":"名词表示人、事物、地点或抽象概念的名称，常作主语、宾语。","p":"分可数与不可数\n可数有单复数\n所有格's与of","f":"复数加-s；s/x/ch/sh结尾加-es\n辅音+y→ies\nman→men,child→children","e":"不可数名词不加s也不加a/an\nsheep等单复数同形"},
+"冠词":{"s":"冠词用在名词前限定名词，分a/an与the。","p":"a用于辅音音素前，an用于元音音素前\nthe表特指或独一无二","f":"a+辅音音素；an+元音音素\nthe+特指/序数/最高级","e":"看读音不看字母：an hour、a university\n球类三餐前不加冠词"},
+"代词":{"s":"代词代替名词或起名词作用，有主格、宾格、物主、反身等。","p":"主格作主语、宾格作宾语\n物主代词分形容词性与名词性\n不定代词用法","f":"I/you/he ; me/you/him\nmine/yours/his","e":"it指同一个，one指同类另一个\nevery与each要辨析"},
+"形容词与副词":{"s":"形容词修饰名词，副词修饰动词、形容词或其他副词。","p":"形容词在名词前或系动词后\n比较级最高级变化","f":"-er/-est；more/most\ngood/well→better→best","e":"比较对象要一致\nvery修饰原级，much修饰比较级"},
+"介词":{"s":"介词表示名词、代词与句中其他词的关系。","p":"时间in/on/at\n地点in/on/at\n固定搭配要积累","f":"in+大时间地点；on+具体某天/表面；at+时刻/小地点","e":"in与after表将来有别\n别按中文直译"},
+"动词时态":{"s":"时态表示动作的时间与状态，英语常用时态八种以上。","p":"一般、进行、完成、完成进行\n时间状语常提示时态","f":"一般过去did；现在完成have done；过去完成had done","e":"现在完成不与具体过去时间连用\n主将从现"},
+"非谓语动词":{"s":"不能单独作谓语的形式：不定式、动名词、分词。","p":"不定式表目的将来\n动名词作主语宾语\n现在分词主动进行，过去分词被动完成","f":"to do/doing/done\nforget to do 与 forget doing","e":"enjoy、finish等只接动名词\n分词逻辑主语与主句一致"},
+"情态动词":{"s":"情态动词表能力、可能、义务、推测，后接动词原形。","p":"can/could、may/might、must、should、need\n推测语气强弱不同","f":"must只用于肯定推测\n情态动词+have done表过去推测","e":"must提问否定回答用needn't\nmustn't与needn't不同"},
+"从句":{"s":"从句在句中充当成分：名词性从句、定语从句、状语从句。","p":"定语从句选关系词\n名词性从句选连接词\n状语从句选从属连词","f":"who/whom/whose/which/that/when/where/why","e":"先行词是物时that与which选择\nthat不引导非限制性从句"},
+"书面表达":{"s":"英语写作要点全、结构清、语言准。","p":"审题列要点，分段\n首尾自然\n高级句式适度","f":"first, besides, however, therefore","e":"不要照抄题目\n时态人称单复数要一致"},
+"字音字形":{"s":"字音字形是语文基础，重点在易错读音与易混字形。","p":"多音字按义定音\n形近字辨形\n成语特殊读音","f":"常见易错音与错别字整理","e":"别读半边\n成语字形要记本义"},
+"词语与成语":{"s":"正确使用词语成语，考查积累与语境判断。","p":"近义词辨析看色彩搭配范围\n成语看本义色彩对象","f":"褒义贬义中性；谦辞敬辞","e":"望文生义是最大陷阱\n谦敬不能误用"},
+"病句辨析":{"s":"常见病句：语序不当、搭配不当、成分残缺赘余、结构混乱、表意不明、不合逻辑。","p":"六种类型\n提取主干找语病\n关注介词、关联词、两面词","f":"主干主谓宾；标志词法","e":"多重否定易错\n“防止…不再发生”是典型病句"},
+"古诗文默写":{"s":"考查名篇名句的准确记忆与书写。","p":"上下句默写\n理解性默写要读懂情境","f":"必背篇目名句","e":"错别字、漏字添字都不得分"},
+"文言文阅读":{"s":"考查实词、虚词、句式与文化常识。","p":"120个常见实词\n18个常见虚词\n特殊句式","f":"之、其、而、以、于","e":"古今异义按今义理解会错\n词类活用要识别"},
+"现代文阅读":{"s":"考查理解、分析综合、鉴赏评价。","p":"论述类找观点论据\n文学类看人物环境情节主题\n实用类筛选整合","f":"观点+文本依据+分析","e":"答案要有文本依据\n审题抓限定词"},
+"作文":{"s":"考查审题立意、结构布局、语言表达。","p":"立意要准\n结构清晰分段合理\n素材真实新鲜","f":"议论文引议联结","e":"不要套作宿构\n卷面影响评分"},
+"论述类文本阅读":{"s":"考查逻辑分析：论点、论据、论证方法。","p":"找中心论点\n分析论证思路\n比对选项与原文","f":"举例、道理、对比、比喻、引证","e":"偷换概念、以偏概全是常见设错\n绝对化表述要警惕"},
+};
+const KP_KB_MORE={"推理与证明": {"s": "推理是从已知判断推出新判断；证明是用论据确认命题为真。", "p": "合情推理：归纳、类比，用于发现结论\n演绎推理：三段论，用于证明\n证明方法：综合法、分析法、反证法、数学归纳法", "f": "三段论：大前提→小前提→结论\n数学归纳法：①n=1成立 ②假设n=k推n=k+1", "e": "归纳、类比得到的结论不一定正确\n反证法要先假设结论不成立"}, "物理实验": {"s": "用仪器和测量研究物理规律，重点是仪器读数、误差和数据处理。", "p": "游标卡尺、螺旋测微器读数\n打点计时器求速度加速度\n伏安法测电阻：内外接选择", "f": "逐差法 a=Δx/T²", "e": "有效数字与估读不能丢\n内外接误差来源要分清"}, "化学与生活": {"s": "化学在日常生活、健康、材料、环境中的应用。", "p": "营养物质：糖、油脂、蛋白质、维生素\n材料：金属、无机非金属、高分子\n环境保护常识", "f": "无核心公式，重记忆", "e": "食品添加剂不等于有害物质\n绿色化学从源头减少污染"}, "虚拟语气": {"s": "虚拟语气表示与事实相反或不大可能的假设。", "p": "if从句与现在相反用过去式\n与过去相反用had done\n与将来相反用should/were to", "f": "If I were..., I would...\nIf I had done..., would have done", "e": "主从句时态搭配是常错点\nwish后用虚拟"}, "主谓一致与强调": {"s": "谓语动词与主语在人称数上一致；强调结构用it is...that。", "p": "语法一致、意义一致、就近一致\ntogether with等不影响主语\n强调句可还原检验", "f": "It is/was + 被强调部分 + that/who...", "e": "强调句与定语从句易混\nthere be就近一致"}, "词汇与短语搭配": {"s": "掌握单词的含义、用法及常见搭配。", "p": "动词+介词/副词短语\n词根词缀记词\n近义辨析", "f": "常见搭配积累", "e": "中文直译易错\n一词多义看语境"}, "完形填空技巧": {"s": "在语境中选最恰当的词，考词汇、语法和篇章理解。", "p": "先通读把握大意再填空\n上下文复现线索\n前后逻辑连接", "f": "无", "e": "不要只看空格所在句\n做完要回读检查"}, "阅读理解技巧": {"s": "从文章中获取信息并理解主旨、态度和细节。", "p": "题型：主旨、细节、推理、词义猜测\n题干定位原文\n作者态度看用词褒贬", "f": "无", "e": "不以常识代替原文\n绝对化选项多错"}, "读后续写": {"s": "根据所给短文和段首句续写两段，与原文连贯。", "p": "情节合理、与人物理一致\n动作、心理、环境描写\n照应段首句", "f": "无", "e": "时态一般与原文一致\n语言要自然不过度堆砌"}, "短文改错": {"s": "在短文中找出并改正约10处错误。", "p": "多词、少词、错词\n常考：时态、冠词、介词、代词、主谓一致", "f": "无", "e": "改动要最小\n标点大小写也算"}, "古代诗歌鉴赏": {"s": "赏析诗歌的形象、语言、表达技巧和思想情感。", "p": "意象与意境\n表达技巧：修辞、描写、抒情方式\n常见题材情感", "f": "答题：技巧+分析+情感", "e": "不能脱离诗句空谈情感\n知人论世但要扣文本"}, "语言文字运用": {"s": "考查成语、语病、衔接、得体、标点等综合运用。", "p": "连贯看话题和逻辑\n得体看场合对象\n图文转换", "f": "无", "e": "口语与书面语要区分"}, "作文素材与结构": {"s": "积累素材并搭好文章结构。", "p": "并列、递进、对比结构\n开头点题、结尾升华\n一材多用", "f": "引议联结", "e": "素材不能堆砌\n要扣题分析"}, "小说阅读": {"s": "分析人物、情节、环境、主题和艺术手法。", "p": "人物形象塑造方法\n情节作用\n环境描写作用", "f": "人物+情节+环境+主题", "e": "赏析要结合文本\n术语要准确"}, "散文阅读": {"s": "理解内容、感悟情感、赏析语言与手法。", "p": "形散神聚，抓线索\n句段作用\n重要句子含意", "f": "含意+手法+情感", "e": "不要只翻译句子\n注意虚实结合"}};
+
+function kpKB(n){const k=KP_KB[n]||{};return {s:k.s||'',p:k.p||'',f:k.f||'',e:k.e||''};};
+const KP_ALIAS={"集合与常用逻辑用语": "集合", "函数概念与性质": "函数概念与定义域", "基本初等函数(指数对数幂)": "指数与对数", "三角函数": "三角函数图像与性质", "三角恒等变换": "三角函数图像与性质", "导数及其应用": "导数与单调极值", "立体几何": "立体几何·线面关系", "解析几何(直线与圆)": "直线与圆", "圆锥曲线": "圆锥曲线·椭圆", "概率": "概率与统计", "统计与统计案例": "概率与统计", "平面向量": "向量", "计数原理": "计数原理与二项式", "相互作用与力": "相互作用·力", "曲线运动": "曲线运动与万有引力", "万有引力与航天": "曲线运动与万有引力", "机械能守恒": "功和能", "静电场": "电场", "磁场": "磁场与电磁感应", "电磁感应": "磁场与电磁感应", "交变电流": "交变电流与传感器", "近代物理初步": "近代物理", "物质的分类与转化": "物质组成与分类", "金属及其化合物": "钠及其化合物", "非金属及其化合物": "硫及其化合物", "物质结构 元素周期律": "元素周期律与周期表", "化学反应速率与限度": "化学反应速率与平衡", "电化学基础": "电化学", "有机化合物": "有机化学基础", "细胞的代谢": "细胞呼吸与光合作用", "遗传的基本规律": "遗传的细胞基础与规律", "变异与进化": "基因突变与进化", "内环境与稳态": "生命活动调节", "免疫调节": "生命活动调节", "神经调节": "生命活动调节", "体液调节": "生命活动调节", "种群与群落": "生物与环境", "生态系统": "生物与环境", "生物技术实践": "生物技术实践与工程", "现代生物科技": "生物技术实践与工程", "时态语态": "动词时态", "三大从句(定语/状语/名词性)": "从句", "应用文写作": "书面表达", "文学类文本阅读": "现代文阅读", "名句名篇默写": "古诗文默写", "作文审题立意": "作文"};
+try{Object.assign(KP_KB,KP_KB_MORE);}catch(e){}
+function kpKB(n){const k=KP_KB[n]||KP_KB[KP_ALIAS[n]||'']||{};return {s:k.s||'',p:k.p||'',f:k.f||'',e:k.e||''};}
 
 /* ---------- ① 第一步提示 ---------- */
 const TIP_TPL={
@@ -531,14 +708,19 @@ const TIP_TPL={
 };
 function firstTip(q){
   if(q&&q.tip)return q.tip;
-  if(q&&q.point){
+  if(q&&q._tipFail)return '（AI没生成成功）'+(q._baseTip||'')+'　可点下面按钮重试。';
+  if(q&&q._tipLoading)return '🤖 AI正在想这道题的第一步…';
+  const base=_baseTip(q);q._baseTip=base;
+  if(S.cfg&&S.cfg.tipAi!==false&&S.ai&&S.ai.url&&S.ai.key&&q&&q.stem){q._tipLoading=1;const _i=qState.i>=0?qState.i:0;setTimeout(()=>tipAiGen(_i,true),0);}
+  return base;
+}
+function _baseTip(q){
+if(q&&q.point){
     const dep=(S.kpDep&&S.kpDep[q.subj]&&S.kpDep[q.subj][q.point])||[];
     if(dep.length)return `这题考「${q.point}」。先用前置知识「${dep[0]}」把条件转化一下，再看它和${q.point}怎么接上。`;
     return `这题考「${q.point}」。先想${q.point}的定义和最常用的那条公式，把题目条件往里代。`;
   }
-  return TIP_TPL[(q&&q.type)||'choice'];
-}
-let _tipBusy=false;
+  return TIP_TPL[(q&&q.type)||'choice'];}
 function showFirstTip(i){
   const q=(qState.list||[])[i];if(!q)return;
   const box=document.getElementById('tipBox'+i);
@@ -556,27 +738,27 @@ function showFirstTip(i){
 }
 function tipAided(i){
   const q=(qState.list||[])[i];if(!q)return;
-  starBump(q.point||'未分类',q.subj||q.subject,'aided');
+  try{starReview(q.point||'未分类',1);}catch(_){}
   toast('已记为「用提示答对」，和独立答对分开统计');
   const b=document.getElementById('tipBox'+i);if(b)b.style.display='none';
 }
-async function tipAiGen(i){
+async function tipAiGen(i,silent){
   if(_tipBusy)return;
   const q=(qState.list||[])[i];if(!q)return;
   const cfg=(S.ai||{});
-  if(!cfg.url||!cfg.key){toast('先在「我的→AI设置」填好接口');return;}
-  _tipBusy=true;const btn=document.getElementById('tipAiBtn');if(btn)btn.textContent='生成中…';
+  if(!cfg.url||!cfg.key){if(!silent)toast('先在「我的→AI设置」填好接口');return;}
+  _tipBusy=true;const q0=(qState.list||[])[i];if(q0){q0._tipFail=0;q0._tipLoading=1;}const btn=document.getElementById('tipAiBtn');if(btn)btn.textContent='生成中…';if(silent){const _b=document.getElementById('tipBox'+(qState.i>=0?qState.i:''));if(_b){const _d=_b.querySelector('div[style*="font-size:14.5px"]');if(_d)_d.textContent='🤖 AI正在想这道题的第一步…';}}
   try{
     const prompt=`你是高中${q.subj||''}老师。下面这道题，只给学生「第一步该怎么想」的提示（1~3句，指出关键切入点或要用的定理），绝对不要给出答案、结果或完整解题过程。\n题目：${q.stem||''}\n${q.options?'选项：'+q.options.join(' / '):''}\n知识点：${q.point||''}`;
     const r=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(cfg.key||'')},
       body:JSON.stringify({model:cfg.model||'glm-4',messages:[{role:'user',content:prompt}],temperature:0.4})});
     const d=await r.json();
     const txt=(d.choices&&d.choices[0]&&(d.choices[0].message?.content||d.choices[0].text))||d.content||'';
-    if(txt){q.tip=txt.trim();const box=document.getElementById('tipBox'+i);
+    if(txt){q.tip=txt.trim();q._tipLoading=0;q._tipFail=0;const box=document.getElementById('tipBox'+i);
       if(box)box.querySelector('div[style*="font-size:14.5px"]').textContent=q.tip.trim();
       toast('AI提示已生成，已缓存到本题');}
-    else toast('AI没返回内容');
-  }catch(e){toast('请求失败：'+e.message);}
+    else {(qState.list||[]).forEach(x=>{if(x._tipLoading){x._tipLoading=0;x._tipFail=1;}});if(!silent)toast('AI没返回内容');}
+  }catch(e){(qState.list||[]).forEach(x=>{if(x._tipLoading){x._tipLoading=0;x._tipFail=1;}});if(!silent)toast('请求失败：'+e.message);}
   _tipBusy=false;if(btn)btn.textContent='🤖 让AI给更具体的提示';
 }
 
@@ -765,11 +947,25 @@ function rcSave(id){
     S.recite2.push(Object.assign({id:now+'',stage:0,next:new Date().toDateString(),history:[]},d));}
   save();closeModal();renderRecite2();toast('已保存');
 }
+/* ---- 可配置复习间隔（默认 1/3/7/15 天）---- */
+const DEF_IVL=[1,3,7,15];
+function getIVL(){
+  let a=(S.cfg&&S.cfg.ivl)||DEF_IVL;
+  a=(Array.isArray(a)?a:String(a).split(/[,\s，、\/]+/)).map(x=>+x).filter(x=>x>0);
+  return a.length?a:DEF_IVL.slice();
+}
+function setIVL(txt){
+  const a=String(txt||'').split(/[,\s，、\/]+/).map(x=>+x).filter(x=>x>0);
+  if(!a.length){toast('至少填一个天数，用逗号隔开');return;}
+  S.cfg=S.cfg||{};S.cfg.ivl=a.slice(0,8);save();
+  toast('复习间隔已设为 '+S.cfg.ivl.join('/')+' 天');
+  if(typeof renderMe==='function'&&document.getElementById('pg-me'))renderMe();
+}
 function rcGrade(id,lv){
   const r=(S.recite2||[]).find(x=>x.id===id);if(!r)return;
   r.history=r.history||[];r.history.push({t:Date.now(),ok:lv==='easy'});
   r.stage=lv==='easy'?(r.stage||0)+1:0;
-  const st=[1,2,4,7,15];
+  const st=getIVL();
   r.next=new Date(Date.now()+st[Math.min(r.stage,st.length-1)]*864e5).toDateString();
   save();renderRecite2();toast(lv==='easy'?'好，下次更晚再默':'已回到第0阶，明天再默');
 }
@@ -882,6 +1078,7 @@ function go(tab){
   if(tab==='paperResult')renderPaperResult();
   if(tab==='chat')renderChat();
   if(tab==='score')renderScore();
+  if(tab==='star')renderStar();
   window.scrollTo(0,0);
 }
 
@@ -968,7 +1165,7 @@ function compressImg(file,maxSide,q){
   });
 }
 /* ===== 更新接口：日后改版直接拉新版本，不用重装文件 ===== */
-const APP_VER=7;
+const APP_VER=9;
 const DEFAULT_UPD_URL='https://cdn.jsdelivr.net/gh/xuetu-3963055/xuetu/xuetu.html';
 async function checkUpdate(silent){
   const u=(S.upd&&S.upd.url||DEFAULT_UPD_URL).trim();
@@ -1089,8 +1286,7 @@ function renderQuizBoard(){
     }
     list=qState._pl;
   }else{qState._pl=null;qState._plKey='';}
-  html+=`<div style="background:linear-gradient(90deg,#ff5722,#ff9800);color:#fff;font-weight:800;font-size:16px;padding:10px 14px;border-radius:10px;margin-bottom:10px;letter-spacing:1px;box-shadow:0 2px 6px rgba(255,87,34,.3)">✅ 新版v3已生效 · 选项带黑边圆点</div>`;
-  html+=`<div class="card"><div class="mini" style="margin-bottom:6px">共 ${list.length} 题 · ${info.name}${qState.board!=='全部'?' / '+qState.board:''} · 真题优先 <span style="float:right;opacity:.5;font-size:11px">v3</span></div>`;
+  html+=`<div class="card"><div class="mini" style="margin-bottom:6px">共 ${list.length} 题 · ${info.name}${qState.board!=='全部'?' / '+qState.board:''} · 真题优先 </div>`;
   if(!list.length){html+=`<div class="empty">这个板块还没有题<br><span class="mini">导入题库或让我帮你整理真题</span></div></div>`;v.innerHTML=html;return;}
   // 答题进行中
   if(!qState.done){
